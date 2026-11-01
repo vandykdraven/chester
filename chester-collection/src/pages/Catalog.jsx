@@ -7,8 +7,8 @@ import {
   ChevronRight,
   Search,
 } from "lucide-react";
-import api from "../api"; // Menggunakan konfigurasi master API
-import { getImageUrl } from "../utils/imageHelper"; // Standarisasi gambar
+import api from "../api";
+import { getImageUrl } from "../utils/imageHelper";
 
 const formatRupiah = (angka) => {
   return new Intl.NumberFormat("id-ID", {
@@ -18,87 +18,163 @@ const formatRupiah = (angka) => {
   }).format(angka);
 };
 
+// =======================================================================
+// SUB-KOMPONEN: PEMUAT GAMBAR CERDAS (SKELETON LOADER)
+// =======================================================================
+const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  return (
+    <>
+      {!isLoaded && isActive && (
+        <div className="absolute inset-0 bg-gray-200 animate-pulse z-0 flex items-center justify-center">
+           <span className="text-[10px] text-gray-400 font-bold tracking-widest uppercase">Memuat</span>
+        </div>
+      )}
+
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setIsLoaded(true)}
+        className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-in-out 
+          ${isHovered ? "scale-105" : "scale-100"}
+          ${isActive && isLoaded ? "opacity-100 z-10" : "opacity-0 z-0"} 
+          ${stockStatus === "sold" ? "grayscale" : ""}
+        `}
+        onError={(e) => {
+          e.currentTarget.onerror = null;
+          e.currentTarget.src = "/placeholder.png";
+          setIsLoaded(true); 
+        }}
+      />
+    </>
+  );
+};
+
+// =======================================================================
+// KOMPONEN PRODUCT CARD (MENERIMA OBJEK PRODUCT UTUH)
+// =======================================================================
 const ProductCard = ({ product }) => {
-  const [currentImgIndex, setCurrentImgIndex] = useState(0);
-  const timeoutRef = useRef(null);
-  const intervalRef = useRef(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const cardRef = useRef(null);
 
-  // Menggunakan helper secara langsung dan menghilangkan BASE_URL string yang statis
+  // 1. Parsing Gambar Galeri Secara Aman
   const images = [getImageUrl(product.primary_image)];
+  if (product.gallery) {
+    try {
+      let parsedGallery;
+      if (Array.isArray(product.gallery)) {
+        parsedGallery = product.gallery;
+      } else if (typeof product.gallery === 'string') {
+        parsedGallery = JSON.parse(product.gallery);
+      }
+      if (Array.isArray(parsedGallery)) {
+        parsedGallery.forEach((img) => {
+          if (img) images.push(getImageUrl(img));
+        });
+      }
+    } catch (error) {
+      console.error("Gagal memproses galeri untuk produk:", product.name, error);
+    }
+  }
 
-  const handleMouseEnter = () => {
-    if (!window.matchMedia("(hover: hover)").matches || images.length <= 1)
-      return;
-    timeoutRef.current = setTimeout(() => {
-      intervalRef.current = setInterval(() => {
-        setCurrentImgIndex((prev) => (prev + 1) % images.length);
-      }, 800);
-    }, 400);
-  };
+  // 2. Sensor Layar
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { threshold: 0.6 }
+    );
+    if (cardRef.current) observer.observe(cardRef.current);
+    return () => {
+      if (cardRef.current) observer.unobserve(cardRef.current);
+    };
+  }, []);
 
-  const handleMouseLeave = () => {
-    clearTimeout(timeoutRef.current);
-    clearInterval(intervalRef.current);
-    setCurrentImgIndex(0);
-  };
+  // 3. Logika Auto-Slide
+  useEffect(() => {
+    let timer;
+    let startDelay;
+    const isTouchDevice = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+    const shouldSlide = images.length > 1 && ((!isTouchDevice && isHovered) || (isTouchDevice && isVisible));
 
+    if (shouldSlide) {
+      const randomOffset = Math.floor(Math.random() * 1000);
+      startDelay = setTimeout(() => {
+        timer = setInterval(() => {
+          setCurrentIndex((prev) => (prev + 1) % images.length);
+        }, 3000);
+      }, randomOffset);
+    } else {
+      setCurrentIndex(0);
+    }
+    return () => {
+      clearTimeout(startDelay);
+      clearInterval(timer);
+    };
+  }, [isHovered, isVisible, images.length]);
+
+  // 4. Logika Kalkulasi Stok dan Harga
   let stockStatus = "available";
-  const totalStock =
-    product.has_variant === 1 ? product.total_v_stock : product.stock;
+  const totalStock = product.has_variant === 1 ? product.total_v_stock : product.stock;
   if (totalStock === 0) stockStatus = "sold";
   else if (totalStock > 0 && totalStock <= 5) stockStatus = "low";
 
-  const currentPrice =
-    product.has_variant === 1
-      ? Number(product.min_v_price || 0)
-      : Number(product.price || 0);
-  const currentOriginalPrice =
-    product.has_variant === 1
-      ? Number(product.min_v_original_price || 0)
-      : Number(product.original_price || 0);
+  const currentPrice = product.has_variant === 1 ? Number(product.min_v_price || 0) : Number(product.price || 0);
+  const currentOriginalPrice = product.has_variant === 1 ? Number(product.min_v_original_price || 0) : Number(product.original_price || 0);
 
   return (
     <Link
       to={`/product/${product.slug}`}
       className="group font-geova block cursor-pointer"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
     >
-      <div className="group aspect-square overflow-hidden mb-4 bg-gray-100 relative rounded-lg">
-        <div className="w-full h-full transition-transform duration-500 group-hover:scale-105">
-          <div
-            className="flex w-full h-full transition-transform duration-500 ease-in-out"
-            style={{ transform: `translateX(-${currentImgIndex * 100}%)` }}
-          >
-            {images.map((img, idx) => (
-              <div key={idx} className="w-full h-full flex-shrink-0">
-                <img
-                  src={img}
-                  alt={`${product.name} ${idx + 1}`}
-                  loading="lazy"
-                  className={`w-full h-full object-cover ${stockStatus === "sold" ? "opacity-70 grayscale" : ""}`}
-                  onError={(e) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = "/placeholder.png";
-                  }}
-                />
-              </div>
+      <div
+        ref={cardRef}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        className="aspect-[4/5] overflow-hidden mb-4 bg-gray-100 relative rounded-lg"
+      >
+        {/* Render Gambar menggunakan ImageLayer cerdas */}
+        {images.map((imgSrc, idx) => (
+          <ImageLayer 
+            key={idx}
+            src={imgSrc}
+            alt={`${product.name} ${idx + 1}`}
+            isActive={idx === currentIndex}
+            isHovered={isHovered}
+            stockStatus={stockStatus}
+          />
+        ))}
+
+        {/* Indikator Titik Galeri */}
+        {images.length > 1 && (currentIndex > 0 || isHovered) && (
+          <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-1.5 z-20 transition-opacity duration-300">
+            {images.map((_, idx) => (
+              <div
+                key={idx}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === currentIndex ? "w-4 bg-chester-pink" : "w-1.5 bg-white/70 shadow-sm"
+                }`}
+              />
             ))}
           </div>
-        </div>
+        )}
 
+        {/* Lencana (Badge) Status Stok */}
         {stockStatus === "available" && (
-          <span className="absolute top-2 left-2 bg-white text-chester-text text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm border border-gray-100 z-10 rounded">
+          <span className="absolute top-2 left-2 bg-white text-chester-text text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm border border-gray-100 z-30 rounded">
             Tersedia
           </span>
         )}
         {stockStatus === "low" && (
-          <span className="absolute top-2 left-2 bg-orange-100 text-orange-800 text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-10 rounded">
+          <span className="absolute top-2 left-2 bg-orange-100 text-orange-800 text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-30 rounded">
             Stok Menipis
           </span>
         )}
         {stockStatus === "sold" && (
-          <span className="absolute top-2 left-2 bg-gray-900 text-white text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-10 rounded">
+          <span className="absolute top-2 left-2 bg-gray-900 text-white text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-30 rounded">
             Habis
           </span>
         )}
@@ -110,11 +186,8 @@ const ProductCard = ({ product }) => {
 
       <div className="flex flex-wrap items-center gap-2 mt-1">
         <p className="text-sm font-semibold text-chester-pink">
-          {currentOriginalPrice > 0
-            ? formatRupiah(currentOriginalPrice)
-            : formatRupiah(currentPrice)}
+          {currentOriginalPrice > 0 ? formatRupiah(currentOriginalPrice) : formatRupiah(currentPrice)}
         </p>
-
         {currentOriginalPrice > 0 && (
           <p className="text-[11px] text-gray-400 line-through decoration-gray-300 font-medium">
             {formatRupiah(currentPrice)}
@@ -144,7 +217,6 @@ export default function Catalog() {
   const location = useLocation();
 
   useEffect(() => {
-    // Cache memori khusus untuk kategori filter
     const cachedCategories = sessionStorage.getItem("chester_categories");
     if (cachedCategories) {
       setCategories(JSON.parse(cachedCategories));
@@ -197,7 +269,6 @@ export default function Catalog() {
         params.append("category", selectedCategories.join(","));
       }
 
-      // Menggunakan file konfigurasi master api
       const response = await api.get(`/products?${params.toString()}`);
 
       if (response.data.success) {
@@ -302,7 +373,7 @@ export default function Catalog() {
           {isFilterOpen ? "Sembunyikan Filter" : "Tampilkan Filter"}
         </button>
 
-        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 relative items-start">
+        <div className="flex flex-col md:flex-row gap-8 lg:gap-12 relative md:items-start">
           <aside
             className={`w-full md:w-64 lg:w-72 flex-shrink-0 self-start md:sticky md:top-32 ${isFilterOpen ? "block" : "hidden md:block"}`}
           >
@@ -390,7 +461,7 @@ export default function Catalog() {
             </div>
           </aside>
 
-          <main className="flex-1 min-w-0">
+          <main className="w-full flex-1 min-w-0">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 mb-6 gap-4">
               <p className="text-sm text-gray-500">
                 {totalItems} Produk ditemukan

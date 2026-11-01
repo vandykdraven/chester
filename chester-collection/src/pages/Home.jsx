@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import api from "../api"; // Menggunakan file konfigurasi master API
 import { getImageUrl } from "../utils/imageHelper";
@@ -14,41 +14,141 @@ const formatRupiah = (angka) => {
   }).format(angka);
 };
 
-const ProductCard = ({ slug, image, name, price, original_price }) => (
-  <Link
-    to={`/product/${slug}`}
-    className="group font-geova block cursor-pointer"
-  >
-    <div className="group aspect-[4/5] overflow-hidden mb-4 bg-gray-100 rounded-lg relative">
+// =======================================================================
+// SUB-KOMPONEN BARU: PEMUAT GAMBAR CERDAS (SKELETON LOADER)
+// =======================================================================
+const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
+  // State untuk melacak apakah gambar sudah 100% selesai diunduh oleh browser
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  return (
+    <>
+      {/* 1. SKELETON: Kotak abu-abu berkedip tampil selama gambar belum loaded */}
+      {!isLoaded && isActive && (
+        <div className="absolute inset-0 bg-gray-200 animate-pulse z-0 flex items-center justify-center">
+           <span className="text-[10px] text-gray-400 font-bold tracking-widest uppercase">Memuat</span>
+        </div>
+      )}
+
+      {/* 2. GAMBAR ASLI: Disembunyikan (opacity-0) sampai isLoaded bernilai true */}
       <img
-        src={image}
-        alt={name}
-        loading="lazy" // <-- PENERAPAN LAZY LOAD
-        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setIsLoaded(true)}
+        className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-in-out 
+          ${isHovered ? "scale-105" : "scale-100"}
+          ${isActive && isLoaded ? "opacity-100 z-10" : "opacity-0 z-0"} 
+          ${stockStatus === "sold" ? "grayscale" : ""}
+        `}
         onError={(e) => {
           e.currentTarget.onerror = null;
           e.currentTarget.src = "/placeholder.png";
+          setIsLoaded(true); // Matikan skeleton jika gambar error/gagal
         }}
       />
-    </div>
-    <p className="text-sm font-medium text-chester-text group-hover:text-chester-pink transition line-clamp-1">
-      {name}
-    </p>
+    </>
+  );
+};
 
-    <div className="flex items-center gap-2 mt-1">
-      <p className="text-sm font-semibold text-chester-pink">
-        {original_price > 0
-          ? formatRupiah(original_price)
-          : formatRupiah(price)}
-      </p>
-      {original_price > 0 && (
-        <p className="text-[11px] text-gray-400 line-through decoration-gray-300 font-medium">
-          {formatRupiah(price)}
+// =======================================================================
+// KOMPONEN PRODUCT CARD (DENGAN SKELETON LOADER)
+// =======================================================================
+const ProductCard = ({ slug, images, name, price, original_price, status = "available" }) => {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const cardRef = useRef(null);
+
+  // Sensor Layar
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { threshold: 0.6 }
+    );
+    if (cardRef.current) observer.observe(cardRef.current);
+    return () => {
+      if (cardRef.current) observer.unobserve(cardRef.current);
+    };
+  }, []);
+
+  // Logika Auto-Slide
+  useEffect(() => {
+    let timer;
+    let startDelay;
+    const isTouchDevice = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+    const shouldSlide = images.length > 1 && ((!isTouchDevice && isHovered) || (isTouchDevice && isVisible));
+
+    if (shouldSlide) {
+      const randomOffset = Math.floor(Math.random() * 1000);
+      startDelay = setTimeout(() => {
+        timer = setInterval(() => {
+          setCurrentIndex((prev) => (prev + 1) % images.length);
+        }, 3000);
+      }, randomOffset);
+    } else {
+      setCurrentIndex(0);
+    }
+    return () => {
+      clearTimeout(startDelay);
+      clearInterval(timer);
+    };
+  }, [isHovered, isVisible, images.length]);
+
+  return (
+    <Link
+      to={`/product/${slug}`}
+      className="group font-geova block cursor-pointer"
+    >
+      <div
+        ref={cardRef}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        className="aspect-[4/5] overflow-hidden mb-4 bg-gray-100 relative rounded-lg"
+      >
+        {/* REVISI: Memanggil ImageLayer untuk setiap gambar */}
+        {images.map((imgSrc, idx) => (
+          <ImageLayer 
+            key={idx}
+            src={imgSrc}
+            alt={`${name} ${idx}`}
+            isActive={idx === currentIndex}
+            isHovered={isHovered}
+            stockStatus={status}
+          />
+        ))}
+
+        {images.length > 1 && (currentIndex > 0 || isHovered) && (
+          <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-1.5 z-20 transition-opacity duration-300">
+            {images.map((_, idx) => (
+              <div
+                key={idx}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === currentIndex ? "w-4 bg-chester-pink" : "w-1.5 bg-white/70 shadow-sm"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <h3 className="text-sm font-medium text-chester-text group-hover:text-chester-pink transition mb-1 line-clamp-1">
+        {name}
+      </h3>
+
+      <div className="flex flex-wrap items-center gap-2 mt-1">
+        <p className="text-sm font-semibold text-chester-pink">
+          {original_price > 0 ? formatRupiah(original_price) : formatRupiah(price)}
         </p>
-      )}
-    </div>
-  </Link>
-);
+        {original_price > 0 && (
+          <p className="text-[11px] text-gray-400 line-through decoration-gray-300 font-medium">
+            {formatRupiah(price)}
+          </p>
+        )}
+      </div>
+    </Link>
+  );
+};
 
 const Hero = ({ slides }) => {
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -78,7 +178,7 @@ const Hero = ({ slides }) => {
           <img
             src={slide}
             alt={`Banner ${index + 1}`}
-            loading={index === 0 ? "eager" : "lazy"} // <-- LAZY LOAD CERDAS (Eager untuk slide 1, Lazy untuk sisanya)
+            loading={index === 0 ? "eager" : "lazy"} 
             className="w-full h-full object-cover object-center"
           />
         </div>
@@ -92,16 +192,14 @@ const NewArrivals = () => {
 
   useEffect(() => {
     const fetchLatestProducts = async () => {
-      // 1. Cek Cache di Memori
       const cachedLatest = sessionStorage.getItem("chester_latest_arrivals");
       if (cachedLatest) {
         setProducts(JSON.parse(cachedLatest));
         return;
       }
 
-      // 2. Fetch API jika belum ada cache
       try {
-        const res = await api.get(`/products`); // Menggunakan master config
+        const res = await api.get(`/products`); 
         if (res.data.success) {
           const activeProducts = res.data.data.filter(
             (p) => p.status === "available",
@@ -145,20 +243,46 @@ const NewArrivals = () => {
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
             {products.map((p) => {
-              // Menggunakan fungsi getImageUrl dari helper
-              const image = getImageUrl(p.primary_image);
-              const price =
-                p.has_variant === 1 ? Number(p.min_v_price) : Number(p.price);
-              const original_price =
-                p.has_variant === 1
-                  ? Number(p.min_v_original_price)
-                  : Number(p.original_price);
+              // 1. Masukkan gambar utama ke urutan pertama
+              let imageList = [getImageUrl(p.primary_image)];
+              
+              // 2. PERBAIKAN LOGIKA PARSING GALERI YANG LEBIH CERDAS
+              if (p.gallery) {
+                try {
+                  let parsedGallery;
+                  
+                  // Cek tipe datanya terlebih dahulu
+                  if (Array.isArray(p.gallery)) {
+                    // Jika driver database sudah merubahnya jadi Array, langsung gunakan
+                    parsedGallery = p.gallery;
+                  } else if (typeof p.gallery === 'string') {
+                    // Jika masih berupa string teks, kita terjemahkan
+                    parsedGallery = JSON.parse(p.gallery);
+                  }
+
+                  // Masukkan semua gambar galeri (yang tidak kosong) ke dalam imageList
+                  if (Array.isArray(parsedGallery)) {
+                    parsedGallery.forEach(img => {
+                      if (img) imageList.push(getImageUrl(img)); 
+                    });
+                  }
+                } catch(error) {
+                  // Jika masih gagal, tampilkan pesan error di console browser
+                  console.error("Gagal memproses galeri untuk produk:", p.name, error);
+                }
+              }
+
+              // 3. RADAR DEBUGGING (Untuk melihat hasil akhirnya di Console Browser)
+              console.log(`Radar Produk [${p.name}]: Punya ${imageList.length} gambar`, imageList);
+
+              const price = p.has_variant === 1 ? Number(p.min_v_price) : Number(p.price);
+              const original_price = p.has_variant === 1 ? Number(p.min_v_original_price) : Number(p.original_price);
 
               return (
                 <ProductCard
                   key={p.id}
                   slug={p.slug}
-                  image={image}
+                  images={imageList} // Lempar array gambar yang sudah aman ke komponen ProductCard
                   name={p.name}
                   price={price}
                   original_price={original_price}
@@ -183,7 +307,7 @@ const FeaturedCollection = ({ col1, col2 }) => {
             <img
               src={col1.image}
               alt={col1.title}
-              loading="lazy" // <-- PENERAPAN LAZY LOAD
+              loading="lazy" 
               className="w-full h-full object-cover group-hover:scale-105 transition duration-700"
             />
             <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition duration-500"></div>
@@ -204,7 +328,7 @@ const FeaturedCollection = ({ col1, col2 }) => {
             <img
               src={col2.image}
               alt={col2.title}
-              loading="lazy" // <-- PENERAPAN LAZY LOAD
+              loading="lazy" 
               className="w-full h-full object-cover group-hover:scale-105 transition duration-700"
             />
             <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition duration-500"></div>
@@ -235,14 +359,12 @@ export default function Home() {
 
   useEffect(() => {
     const fetchHomeConfig = async () => {
-      // 1. Cek Cache Pengaturan Beranda
       const cachedConfig = sessionStorage.getItem("chester_home_config");
       if (cachedConfig) {
         setHomeData(JSON.parse(cachedConfig));
         return;
       }
 
-      // 2. Fetch API jika tidak ada di memori
       try {
         const res = await api.get(`/settings`);
         if (res.data.success) {
@@ -256,28 +378,13 @@ export default function Home() {
           const parsedData = {
             heroSlides: apiData.hero_banners
               ? JSON.parse(apiData.hero_banners)
-              : [
-                  "https://images.unsplash.com/photo-1483985988355-763728e1935b?q=80&w=2070&auto=format&fit=crop",
-                  "https://images.unsplash.com/photo-1496747611176-843222e1e57c?q=80&w=2073&auto=format&fit=crop",
-                ],
+              : [],
             feat1: apiData.featured_collection_1
               ? JSON.parse(apiData.featured_collection_1)
-              : {
-                  image:
-                    "https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=1200",
-                  title: "Kebutuhan Musim Panas",
-                  linkText: "Belanja Koleksi",
-                  linkUrl: "/products",
-                },
+              : null,
             feat2: apiData.featured_collection_2
               ? JSON.parse(apiData.featured_collection_2)
-              : {
-                  image:
-                    "https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=1200",
-                  title: "Denim Harian",
-                  linkText: "Belanja Koleksi",
-                  linkUrl: "/products",
-                },
+              : null,
           };
 
           setHomeData(parsedData);
@@ -295,8 +402,6 @@ export default function Home() {
 
   return (
     <>
-      {/* PENYUNTIKAN SEO KHUSUS HALAMAN BERANDA */}
-      {/* Menggunakan gambar banner slide pertama sebagai thumbnail utama */}
       <SEO 
         title="Beranda" 
         image={homeData.heroSlides && homeData.heroSlides.length > 0 ? homeData.heroSlides[0] : null}

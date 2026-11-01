@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import {
   Plus,
@@ -27,7 +27,7 @@ const formatRupiah = (angka) => {
 
 const stripHtmlTags = (html) => {
   if (!html) return "";
-  return html.replace(/<[^>]*>?/gm, "").substring(0, 160) + "..."; 
+  return html.replace(/<[^>]*>?/gm, "").substring(0, 160) + "...";
 };
 
 const getYouTubeEmbedUrl = (url) => {
@@ -41,6 +41,170 @@ const getYouTubeEmbedUrl = (url) => {
   return url;
 };
 
+// =======================================================================
+// SUB-KOMPONEN BARU: PEMUAT GAMBAR CERDAS (SKELETON LOADER)
+// =======================================================================
+const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  return (
+    <>
+      {/* SKELETON: Kotak abu-abu berkedip */}
+      {!isLoaded && isActive && (
+        <div className="absolute inset-0 bg-gray-200 animate-pulse z-0 flex items-center justify-center">
+           <span className="text-[10px] text-gray-400 font-bold tracking-widest uppercase">Memuat</span>
+        </div>
+      )}
+
+      {/* GAMBAR ASLI: Muncul perlahan saat sudah loaded */}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setIsLoaded(true)}
+        className={`absolute inset-0 w-full h-full object-cover transition-all duration-700 ease-in-out 
+          ${isHovered ? "scale-105" : "scale-100"}
+          ${isActive && isLoaded ? "opacity-100 z-10" : "opacity-0 z-0"} 
+          ${stockStatus === "sold" ? "grayscale" : ""}
+        `}
+        onError={(e) => {
+          e.currentTarget.onerror = null;
+          e.currentTarget.src = "/placeholder.png";
+          setIsLoaded(true);
+        }}
+      />
+    </>
+  );
+};
+
+// =======================================================================
+// SUB-KOMPONEN: KARTU PRODUK TERKAIT DENGAN AUTO-SLIDE
+// =======================================================================
+const RelatedProductCard = ({ product }) => {
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const cardRef = useRef(null);
+
+  const images = [getImageUrl(product.primary_image)];
+  if (product.gallery) {
+    try {
+      let parsedGallery;
+      if (Array.isArray(product.gallery)) {
+        parsedGallery = product.gallery;
+      } else if (typeof product.gallery === "string") {
+        parsedGallery = JSON.parse(product.gallery);
+      }
+      if (Array.isArray(parsedGallery)) {
+        parsedGallery.forEach((img) => {
+          if (img) images.push(getImageUrl(img));
+        });
+      }
+    } catch (error) {
+      console.error("Gagal memproses galeri terkait:", error);
+    }
+  }
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => setIsVisible(entry.isIntersecting),
+      { threshold: 0.6 }
+    );
+    if (cardRef.current) observer.observe(cardRef.current);
+    return () => {
+      if (cardRef.current) observer.unobserve(cardRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let timer;
+    let startDelay;
+    const isTouchDevice = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+    const shouldSlide = images.length > 1 && ((!isTouchDevice && isHovered) || (isTouchDevice && isVisible));
+
+    if (shouldSlide) {
+      const randomOffset = Math.floor(Math.random() * 1000);
+      startDelay = setTimeout(() => {
+        timer = setInterval(() => {
+          setCurrentIndex((prev) => (prev + 1) % images.length);
+        }, 3000);
+      }, randomOffset);
+    } else {
+      setCurrentIndex(0);
+    }
+    return () => {
+      clearTimeout(startDelay);
+      clearInterval(timer);
+    };
+  }, [isHovered, isVisible, images.length]);
+
+  const currentPrice = product.has_variant === 1 ? Number(product.min_v_price || 0) : Number(product.price || 0);
+  const currentOriginalPrice = product.has_variant === 1 ? Number(product.min_v_original_price || 0) : Number(product.original_price || 0);
+
+  return (
+    <Link
+      to={`/product/${product.slug}`}
+      className="group font-geova block cursor-pointer"
+    >
+      <div
+        ref={cardRef}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        className="aspect-[4/5] overflow-hidden mb-4 bg-gray-100 relative rounded-lg"
+      >
+        {/* Menggunakan ImageLayer untuk menangani skeleton loading & auto-slide */}
+        {images.map((imgSrc, idx) => (
+          <ImageLayer
+            key={idx}
+            src={imgSrc}
+            alt={`${product.name} ${idx}`}
+            isActive={idx === currentIndex}
+            isHovered={isHovered}
+            stockStatus={product.status}
+          />
+        ))}
+
+        {images.length > 1 && (currentIndex > 0 || isHovered) && (
+          <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-1.5 z-20 transition-opacity duration-300">
+            {images.map((_, idx) => (
+              <div
+                key={idx}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === currentIndex ? "w-4 bg-chester-pink" : "w-1.5 bg-white/70 shadow-sm"
+                }`}
+              />
+            ))}
+          </div>
+        )}
+
+        {product.status === "sold" && (
+          <span className="absolute top-2 left-2 bg-gray-900 text-white text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-30 rounded">
+            Sold Out
+          </span>
+        )}
+      </div>
+
+      <h3 className="text-sm font-medium text-chester-text group-hover:text-chester-pink transition mb-1 line-clamp-1">
+        {product.name}
+      </h3>
+
+      <div className="flex flex-wrap items-center gap-2 mt-1">
+        <p className="text-sm font-semibold text-chester-pink">
+          {currentOriginalPrice > 0 ? formatRupiah(currentOriginalPrice) : formatRupiah(currentPrice)}
+        </p>
+        {currentOriginalPrice > 0 && (
+          <p className="text-[11px] text-gray-400 line-through decoration-gray-300 font-medium">
+            {formatRupiah(currentPrice)}
+          </p>
+        )}
+      </div>
+    </Link>
+  );
+};
+
+// =======================================================================
+// KOMPONEN UTAMA (PRODUCT PAGE)
+// =======================================================================
 export default function ProductPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
@@ -48,44 +212,37 @@ export default function ProductPage() {
   const [reviews, setReviews] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [reviewSummary, setReviewSummary] = useState({
-    averageRating: 0,
-    totalReviews: 0,
-  });
+  const [reviewSummary, setReviewSummary] = useState({ averageRating: 0, totalReviews: 0 });
 
   const [product, setProduct] = useState(null);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
-  
-  // STATE BARU: Untuk melacak pilihan per kategori (Warna, Ukuran, dll)
+
   const [selectedOptions, setSelectedOptions] = useState({});
   const [selectedVariant, setSelectedVariant] = useState(null);
   
   const [quantity, setQuantity] = useState(1);
   const [currentImgIndex, setCurrentImgIndex] = useState(0);
-  const [zoomStyle, setZoomStyle] = useState({
-    transformOrigin: "center",
-    transform: "scale(1)",
-  });
+  
+  // STATE BARU: Deteksi loading untuk gambar utama produk
+  const [isMainImageLoaded, setIsMainImageLoaded] = useState(false);
+  
+  const [zoomStyle, setZoomStyle] = useState({ transformOrigin: "center", transform: "scale(1)" });
   const [isWishlisted, setIsWishlisted] = useState(false);
-  const [customAlert, setCustomAlert] = useState({
-    show: false,
-    message: "",
-    type: "success",
-  });
+  const [customAlert, setCustomAlert] = useState({ show: false, message: "", type: "success" });
 
   const [editModal, setEditModal] = useState({
-    isOpen: false,
-    reviewId: null,
-    rating: 5,
-    comment: "",
-    isSubmitting: false,
+    isOpen: false, reviewId: null, rating: 5, comment: "", isSubmitting: false,
   });
 
   const customerUser = JSON.parse(
-    localStorage.getItem("customerUser") ||
-      sessionStorage.getItem("customerUser"),
+    localStorage.getItem("customerUser") || sessionStorage.getItem("customerUser"),
   );
+
+  // Setiap kali index gambar berganti, reset status loading gambar utama
+  useEffect(() => {
+    setIsMainImageLoaded(false);
+  }, [currentImgIndex]);
 
   useEffect(() => {
     fetchProductDetails();
@@ -93,10 +250,7 @@ export default function ProductPage() {
 
   const fetchProductReviews = async (productId, page = 1) => {
     try {
-      const res = await api.get(
-        `/products/${productId}/reviews?page=${page}&limit=5`,
-      );
-
+      const res = await api.get(`/products/${productId}/reviews?page=${page}&limit=5`);
       if (res.data.success) {
         setReviews(res.data.data);
         if (res.data.pagination) {
@@ -117,10 +271,7 @@ export default function ProductPage() {
 
   const showAlert = (message, type = "success") => {
     setCustomAlert({ show: true, message, type });
-    setTimeout(
-      () => setCustomAlert({ show: false, message: "", type: "success" }),
-      3000,
-    );
+    setTimeout(() => setCustomAlert({ show: false, message: "", type: "success" }), 3000);
   };
 
   const fetchProductDetails = async () => {
@@ -130,17 +281,26 @@ export default function ProductPage() {
       if (res.data.success) {
         const prodData = res.data.data;
 
-        const allImages =
-          prodData.images && prodData.images.length > 0
+        let collectedImages = prodData.images && prodData.images.length > 0
             ? prodData.images.map((img) => getImageUrl(img.image_url))
             : [];
 
-        // Parsing variant_types_json agar mudah di-render di UI
+        if (prodData.variants && prodData.variants.length > 0) {
+          prodData.variants.forEach((v) => {
+            const vImg = v.image_url || v.image;
+            if (vImg) {
+              collectedImages.push(getImageUrl(vImg));
+            }
+          });
+        }
+
+        collectedImages = [...new Set(collectedImages)];
+        if (collectedImages.length === 0) collectedImages = ["/placeholder.png"];
+
         let parsedVariantTypes = [];
         if (prodData.variant_types_json) {
           try {
-            parsedVariantTypes =
-              typeof prodData.variant_types_json === "string"
+            parsedVariantTypes = typeof prodData.variant_types_json === "string"
                 ? JSON.parse(prodData.variant_types_json)
                 : prodData.variant_types_json;
           } catch (e) {
@@ -150,12 +310,12 @@ export default function ProductPage() {
 
         setProduct({
           ...prodData,
-          displayImages:
-            allImages.length > 0 ? allImages : ["/placeholder.png"],
-          parsedVariantTypes, // Menyimpan struktur grup variasi
+          displayImages: collectedImages,
+          parsedVariantTypes,
         });
 
-        // Set default variasi yang dipilih saat pertama kali dimuat
+        setCurrentImgIndex(0);
+
         if (prodData.variants && prodData.variants.length > 0) {
           const firstVariant = prodData.variants[0];
           setSelectedVariant(firstVariant);
@@ -164,7 +324,6 @@ export default function ProductPage() {
             const firstVariantKeys = firstVariant.variant_key.split("-");
             const initialOptions = {};
             parsedVariantTypes.forEach((vt, idx) => {
-              // Petakan kombinasi default ke masing-masing kategori
               initialOptions[vt.name] = firstVariantKeys[idx] || vt.options[0];
             });
             setSelectedOptions(initialOptions);
@@ -172,11 +331,7 @@ export default function ProductPage() {
         }
 
         fetchRelatedProducts(prodData.category_id, prodData.id);
-
-        if (customerUser) {
-          checkWishlistStatus(prodData.id);
-        }
-
+        if (customerUser) checkWishlistStatus(prodData.id);
         fetchProductReviews(prodData.id, 1);
       }
     } catch (error) {
@@ -206,9 +361,7 @@ export default function ProductPage() {
     try {
       const res = await api.get(`/users/${customerUser.id}/wishlists`);
       if (res.data.success) {
-        const isExist = res.data.data.some(
-          (w) => w.product_id === currentProductId,
-        );
+        const isExist = res.data.data.some((w) => w.product_id === currentProductId);
         setIsWishlisted(isExist);
       }
     } catch (error) {
@@ -222,7 +375,6 @@ export default function ProductPage() {
       setTimeout(() => navigate("/login"), 2000);
       return;
     }
-
     try {
       if (isWishlisted) {
         navigate("/wishlist");
@@ -237,10 +389,7 @@ export default function ProductPage() {
         }
       }
     } catch (error) {
-      showAlert(
-        error.response?.data?.message || "Gagal mengubah status Wishlist.",
-        "error",
-      );
+      showAlert(error.response?.data?.message || "Gagal mengubah status Wishlist.", "error");
     }
   };
 
@@ -249,48 +398,27 @@ export default function ProductPage() {
     else setQuantity((prev) => (prev > 1 ? prev - 1 : 1));
   };
 
-  // =======================================================================
-  // LOGIKA PEMILIH OPSI VARIASI BERTINGKAT (MULTIPLE ROWS)
-  // =======================================================================
   const handleOptionSelect = (typeName, optionValue) => {
-    // 1. Perbarui state opsi yang dipilih (misal: Ukuran berubah jadi L)
     const newOptions = { ...selectedOptions, [typeName]: optionValue };
     setSelectedOptions(newOptions);
 
     if (product.parsedVariantTypes && product.variants) {
-      // 2. Gabungkan opsi menjadi format key database (misal: "Hitam-L")
-      const expectedKey = product.parsedVariantTypes
-        .map((vt) => newOptions[vt.name])
-        .join("-");
-        
-      // 3. Cari di database matriks apakah kombinasi ini ada
-      const matchedVariant = product.variants.find(
-        (v) => v.variant_key === expectedKey
-      );
+      const expectedKey = product.parsedVariantTypes.map((vt) => newOptions[vt.name]).join("-");
+      const matchedVariant = product.variants.find((v) => v.variant_key === expectedKey);
 
       if (matchedVariant) {
         setSelectedVariant(matchedVariant);
         
-        // 4. Ubah gambar otomatis jika kombinasi ini punya gambar khusus
         const variantRawImage = matchedVariant.image_url || matchedVariant.image;
         if (variantRawImage) {
-          const absoluteVariantImageUrl = getImageUrl(variantRawImage);
-          const existingIndex = product.displayImages.findIndex(
-            (img) => img === absoluteVariantImageUrl
-          );
-
-          if (existingIndex !== -1) {
-            setCurrentImgIndex(existingIndex);
-          } else {
-            setProduct((prev) => ({
-              ...prev,
-              displayImages: [absoluteVariantImageUrl, ...prev.displayImages],
-            }));
-            setCurrentImgIndex(0);
+          const absoluteImg = getImageUrl(variantRawImage);
+          const foundIndex = product.displayImages.findIndex(img => img === absoluteImg);
+          
+          if (foundIndex !== -1) {
+            setCurrentImgIndex(foundIndex);
           }
         }
       } else {
-        // Kombinasi tidak ada di database
         setSelectedVariant(null);
       }
     }
@@ -316,17 +444,13 @@ export default function ProductPage() {
       };
 
       const res = await api.post(`/carts`, payload);
-
       if (res.data.success) {
         showAlert("Berhasil ditambahkan ke keranjang!", "success");
         window.dispatchEvent(new Event("cartUpdated"));
 
         try {
           if (window.fbq) {
-            const trackPrice = selectedVariant
-              ? Number(selectedVariant.price || 0)
-              : Number(product.price || 0);
-
+            const trackPrice = selectedVariant ? Number(selectedVariant.price || 0) : Number(product.price || 0);
             window.fbq("track", "AddToCart", {
               content_name: product.name,
               content_ids: [product.id],
@@ -365,13 +489,9 @@ export default function ProductPage() {
       };
 
       const res = await api.post(`/carts`, payload);
-
       try {
         if (window.fbq) {
-          const trackPrice = selectedVariant
-            ? Number(selectedVariant.price || 0)
-            : Number(product.price || 0);
-
+          const trackPrice = selectedVariant ? Number(selectedVariant.price || 0) : Number(product.price || 0);
           window.fbq("track", "AddToCart", {
             content_name: product.name,
             content_ids: [product.id],
@@ -415,11 +535,7 @@ export default function ProductPage() {
 
   const handleOpenEditModal = (rev) => {
     setEditModal({
-      isOpen: true,
-      reviewId: rev.id,
-      rating: rev.rating,
-      comment: rev.comment || "",
-      isSubmitting: false,
+      isOpen: true, reviewId: rev.id, rating: rev.rating, comment: rev.comment || "", isSubmitting: false,
     });
   };
 
@@ -436,43 +552,37 @@ export default function ProductPage() {
         showAlert("Ulasan Anda berhasil diperbarui!", "success");
         setReviews(
           reviews.map((r) =>
-            r.id === editModal.reviewId
-              ? { ...r, rating: editModal.rating, comment: editModal.comment }
-              : r,
+            r.id === editModal.reviewId ? { ...r, rating: editModal.rating, comment: editModal.comment } : r,
           ),
         );
         setEditModal((prev) => ({ ...prev, isOpen: false }));
         fetchProductReviews(product.id, currentPage);
       }
     } catch (error) {
-      showAlert(
-        error.response?.data?.message || "Gagal memperbarui ulasan.",
-        "error",
-      );
+      showAlert(error.response?.data?.message || "Gagal memperbarui ulasan.", "error");
     } finally {
       setEditModal((prev) => ({ ...prev, isSubmitting: false }));
     }
   };
 
-  const nextImage = () =>
+  const nextImage = () => {
     setCurrentImgIndex((prev) => (prev + 1) % product.displayImages.length);
-  const prevImage = () =>
-    setCurrentImgIndex(
-      (prev) =>
-        (prev - 1 + product.displayImages.length) %
-        product.displayImages.length,
-    );
+  };
+  const prevImage = () => {
+    setCurrentImgIndex((prev) => (prev - 1 + product.displayImages.length) % product.displayImages.length);
+  };
+  const handleThumbnailClick = (index) => {
+    setCurrentImgIndex(index);
+  };
 
   const handleMouseMove = (e) => {
     if (window.innerWidth < 768) return;
-    const { left, top, width, height } =
-      e.currentTarget.getBoundingClientRect();
+    const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - left) / width) * 100;
     const y = ((e.clientY - top) / height) * 100;
     setZoomStyle({ transformOrigin: `${x}% ${y}%`, transform: "scale(2)" });
   };
-  const handleMouseLeave = () =>
-    setZoomStyle({ transformOrigin: "center", transform: "scale(1)" });
+  const handleMouseLeave = () => setZoomStyle({ transformOrigin: "center", transform: "scale(1)" });
 
   if (loading) {
     return (
@@ -493,16 +603,9 @@ export default function ProductPage() {
     );
   }
 
-  const currentPrice = selectedVariant
-    ? Number(selectedVariant.price || 0)
-    : Number(product.price || 0);
-  const currentOriginalPrice = selectedVariant
-    ? Number(selectedVariant.original_price || 0)
-    : Number(product.original_price || 0);
-
-  const cleanDescriptionForSEO = product.seo_description 
-    ? product.seo_description 
-    : stripHtmlTags(product.description);
+  const currentPrice = selectedVariant ? Number(selectedVariant.price || 0) : Number(product.price || 0);
+  const currentOriginalPrice = selectedVariant ? Number(selectedVariant.original_price || 0) : Number(product.original_price || 0);
+  const cleanDescriptionForSEO = product.seo_description ? product.seo_description : stripHtmlTags(product.description);
 
   return (
     <>
@@ -520,11 +623,7 @@ export default function ProductPage() {
             <div
               className={`flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-xl border text-sm font-semibold text-white ${customAlert.type === "success" ? "bg-emerald-500 border-emerald-400" : "bg-rose-500 border-rose-400"}`}
             >
-              {customAlert.type === "success" ? (
-                <CheckCircle size={20} />
-              ) : (
-                <AlertCircle size={20} />
-              )}
+              {customAlert.type === "success" ? <CheckCircle size={20} /> : <AlertCircle size={20} />}
               <span>{customAlert.message}</span>
             </div>
           </div>
@@ -532,55 +631,51 @@ export default function ProductPage() {
 
         <div className="container mx-auto px-4 py-8 max-w-6xl">
           <nav className="text-xs text-gray-500 mb-8 flex gap-2">
-            <Link to="/" className="hover:text-chester-pink">
-              Beranda
-            </Link>{" "}
-            /
-            <Link to="/products" className="hover:text-chester-pink">
-              Katalog
-            </Link>{" "}
-            /
-            <span className="text-chester-text font-medium truncate w-32 md:w-auto">
-              {product.name}
-            </span>
+            <Link to="/" className="hover:text-chester-pink">Beranda</Link> /
+            <Link to="/products" className="hover:text-chester-pink">Katalog</Link> /
+            <span className="text-chester-text font-medium truncate w-32 md:w-auto">{product.name}</span>
           </nav>
 
           <div className="flex flex-col md:flex-row gap-10 lg:gap-16 items-start">
             <div className="w-full md:w-1/2 flex flex-col gap-4">
+              
+              {/* WADAH GAMBAR UTAMA DENGAN SKELETON LOADING */}
               <div
                 className="relative w-full aspect-[3/4] bg-gray-50 overflow-hidden cursor-crosshair group rounded-lg"
                 onMouseMove={handleMouseMove}
                 onMouseLeave={handleMouseLeave}
               >
+                {!isMainImageLoaded && (
+                  <div className="absolute inset-0 bg-gray-200 animate-pulse flex items-center justify-center z-0">
+                    <span className="text-sm text-gray-400 font-bold uppercase tracking-widest">Memuat Gambar</span>
+                  </div>
+                )}
+                
                 <img
                   src={product.displayImages[currentImgIndex]}
                   alt={`${product.name} Main`}
-                  loading="lazy"
-                  className="w-full h-full object-cover transition-transform duration-200 ease-out"
+                  fetchpriority="high"
+                  onLoad={() => setIsMainImageLoaded(true)}
+                  className={`w-full h-full object-cover transition-opacity duration-300 ease-out z-10 relative ${
+                    isMainImageLoaded ? "opacity-100" : "opacity-0"
+                  }`}
                   style={zoomStyle}
                   onError={(e) => {
                     e.currentTarget.onerror = null;
                     e.currentTarget.src = "/placeholder.png";
+                    setIsMainImageLoaded(true);
                   }}
                 />
 
                 <button
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    prevImage();
-                  }}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/80 hover:bg-white text-chester-text flex items-center justify-center opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity rounded-full shadow"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); prevImage(); }}
+                  className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/80 hover:bg-white text-chester-text flex items-center justify-center opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity rounded-full shadow z-20"
                 >
                   <ChevronLeft size={20} />
                 </button>
                 <button
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    nextImage();
-                  }}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/80 hover:bg-white text-chester-text flex items-center justify-center opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity rounded-full shadow"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); nextImage(); }}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/80 hover:bg-white text-chester-text flex items-center justify-center opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity rounded-full shadow z-20"
                 >
                   <ChevronRight size={20} />
                 </button>
@@ -590,8 +685,10 @@ export default function ProductPage() {
                 {product.displayImages.map((img, index) => (
                   <button
                     key={index}
-                    onClick={() => setCurrentImgIndex(index)}
-                    className={`w-20 lg:w-24 aspect-[3/4] flex-shrink-0 bg-gray-50 border-2 rounded transition-all ${currentImgIndex === index ? "border-chester-pink" : "border-transparent hover:border-gray-200"}`}
+                    onClick={() => handleThumbnailClick(index)}
+                    className={`w-20 lg:w-24 aspect-[3/4] flex-shrink-0 bg-gray-50 border-2 rounded transition-all ${
+                      currentImgIndex === index ? "border-chester-pink" : "border-transparent hover:border-gray-200"
+                    }`}
                   >
                     <img
                       src={img}
@@ -631,9 +728,7 @@ export default function ProductPage() {
 
               <div className="flex items-end gap-3 mb-8">
                 <p className="text-2xl text-chester-pink font-medium">
-                  {currentOriginalPrice > 0
-                    ? formatRupiah(currentOriginalPrice)
-                    : formatRupiah(currentPrice)}
+                  {currentOriginalPrice > 0 ? formatRupiah(currentOriginalPrice) : formatRupiah(currentPrice)}
                 </p>
 
                 {currentOriginalPrice > 0 && (
@@ -643,7 +738,6 @@ export default function ProductPage() {
                 )}
               </div>
 
-              {/* RENDER OPSI VARIASI BERTINGKAT */}
               {product.has_variant === 1 && product.parsedVariantTypes && product.parsedVariantTypes.length > 0 && (
                 <div className="mb-8 flex flex-col gap-5">
                   {product.parsedVariantTypes.map((vt, idx) => (
@@ -668,7 +762,6 @@ export default function ProductPage() {
                     </div>
                   ))}
                   
-                  {/* Peringatan jika kombinasi yang diklik pembeli tidak ada di stok / database */}
                   {!selectedVariant && (
                     <p className="text-sm font-semibold text-rose-500 mt-2 flex items-center gap-1.5">
                       <AlertCircle size={16} /> Kombinasi variasi ini sedang tidak tersedia.
@@ -709,10 +802,7 @@ export default function ProductPage() {
                     className={`w-14 h-14 flex items-center justify-center border-2 rounded-lg transition-colors ${isWishlisted ? "border-chester-pink bg-pink-50 text-chester-pink" : "border-gray-200 text-gray-400 hover:border-chester-pink hover:text-chester-pink"}`}
                     title="Simpan ke Wishlist"
                   >
-                    <Heart
-                      size={20}
-                      fill={isWishlisted ? "currentColor" : "none"}
-                    />
+                    <Heart size={20} fill={isWishlisted ? "currentColor" : "none"} />
                   </button>
                 </div>
 
@@ -726,9 +816,7 @@ export default function ProductPage() {
 
               <div className="pt-8 border-t border-gray-100">
                 <div className="mb-6">
-                  <h3 className="text-sm font-bold text-chester-text uppercase tracking-wider mb-3">
-                    Deskripsi Produk
-                  </h3>
+                  <h3 className="text-sm font-bold text-chester-text uppercase tracking-wider mb-3">Deskripsi Produk</h3>
                   <div
                     className="text-sm text-gray-600 leading-relaxed [&_ul]:!list-disc [&_ul]:!pl-5 [&_ol]:!list-disc [&_ol]:!pl-5 [&_li]:!mb-2 [&_li]:!ml-4"
                     dangerouslySetInnerHTML={{
@@ -752,11 +840,9 @@ export default function ProductPage() {
             <h3 className="text-xl font-bold text-chester-text mb-6">
               Ulasan Pelanggan ({reviewSummary.totalReviews})
             </h3>
-
             {reviews.length === 0 ? (
               <div className="bg-gray-50 rounded-xl p-8 text-center text-gray-500 text-sm">
-                Belum ada ulasan untuk produk ini. Jadilah yang pertama memberikan
-                penilaian setelah membeli!
+                Belum ada ulasan untuk produk ini. Jadilah yang pertama memberikan penilaian setelah membeli!
               </div>
             ) : (
               <div className="flex flex-col gap-6">
@@ -767,20 +853,10 @@ export default function ProductPage() {
                   <div>
                     <div className="flex text-yellow-400 mb-1">
                       {[...Array(5)].map((_, i) => (
-                        <Star
-                          key={i}
-                          size={16}
-                          fill={
-                            i < Math.round(reviewSummary.averageRating)
-                              ? "currentColor"
-                              : "none"
-                          }
-                        />
+                        <Star key={i} size={16} fill={i < Math.round(reviewSummary.averageRating) ? "currentColor" : "none"} />
                       ))}
                     </div>
-                    <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">
-                      Dari {reviewSummary.totalReviews} Penilaian
-                    </p>
+                    <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Dari {reviewSummary.totalReviews} Penilaian</p>
                   </div>
                 </div>
 
@@ -792,11 +868,9 @@ export default function ProductPage() {
                           onClick={() => handleOpenEditModal(rev)}
                           className="absolute top-6 right-0 flex items-center gap-1.5 text-xs font-bold text-gray-400 hover:text-chester-pink transition-colors bg-white px-2 py-1 rounded border border-gray-200 hover:border-chester-pink shadow-sm opacity-100 md:opacity-0 md:group-hover:opacity-100"
                         >
-                          <Edit size={14} />
-                          Edit
+                          <Edit size={14} /> Edit
                         </button>
                       )}
-
                       <div className="flex justify-between items-start mb-2">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center font-bold text-gray-500 overflow-hidden">
@@ -816,61 +890,34 @@ export default function ProductPage() {
                             )}
                           </div>
                           <div>
-                            <p className="text-sm font-bold text-gray-800">
-                              {rev.customer_name || "Pengguna"}
-                            </p>
+                            <p className="text-sm font-bold text-gray-800">{rev.customer_name || "Pengguna"}</p>
                             <div className="flex items-center gap-2 mt-0.5">
                               <div className="flex text-yellow-400">
                                 {[...Array(5)].map((_, i) => (
-                                  <Star
-                                    key={i}
-                                    size={12}
-                                    fill={
-                                      i < rev.rating ? "currentColor" : "none"
-                                    }
-                                    strokeWidth={2}
-                                  />
+                                  <Star key={i} size={12} fill={i < rev.rating ? "currentColor" : "none"} strokeWidth={2} />
                                 ))}
                               </div>
                               <span className="text-[10px] text-gray-400">
-                                {new Date(rev.created_at).toLocaleDateString(
-                                  "id-ID",
-                                  {
-                                    year: "numeric",
-                                    month: "long",
-                                    day: "numeric",
-                                  },
-                                )}
+                                {new Date(rev.created_at).toLocaleDateString("id-ID", { year: "numeric", month: "long", day: "numeric" })}
                               </span>
                             </div>
                           </div>
                         </div>
                       </div>
-
                       {rev.variant_name && (
                         <p className="text-[11px] text-gray-500 font-medium mb-3 mt-2 bg-gray-50 inline-block px-2 py-1 rounded">
                           Varian: {rev.variant_name}
                         </p>
                       )}
-
                       <p className="text-sm text-gray-700 leading-relaxed mt-2 pr-16 md:pr-0">
-                        {rev.comment ? (
-                          rev.comment
-                        ) : (
-                          <span className="italic text-gray-400">
-                            Pengguna tidak meninggalkan teks ulasan.
-                          </span>
-                        )}
+                        {rev.comment ? rev.comment : <span className="italic text-gray-400">Pengguna tidak meninggalkan teks ulasan.</span>}
                       </p>
-
                       {rev.admin_reply && (
                         <div className="mt-4 bg-gray-50 p-4 rounded-xl border-l-4 border-l-chester-pink">
                           <p className="text-xs font-bold text-chester-pink mb-1 flex items-center gap-1">
                             <CheckCircle size={12} /> Balasan Admin :
                           </p>
-                          <p className="text-sm text-gray-600 leading-relaxed">
-                            {rev.admin_reply}
-                          </p>
+                          <p className="text-sm text-gray-600 leading-relaxed">{rev.admin_reply}</p>
                         </div>
                       )}
                     </div>
@@ -880,27 +927,19 @@ export default function ProductPage() {
                 {totalPages > 1 && (
                   <div className="flex justify-center items-center gap-4 mt-4 pt-6 border-t border-gray-100">
                     <button
-                      onClick={() =>
-                        fetchProductReviews(product.id, currentPage - 1)
-                      }
+                      onClick={() => fetchProductReviews(product.id, currentPage - 1)}
                       disabled={currentPage === 1}
                       className="flex items-center justify-center p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-100 hover:text-chester-pink transition disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
-                      title="Halaman Sebelumnya"
                     >
                       <ChevronLeft size={20} />
                     </button>
-
                     <span className="text-sm font-bold text-gray-600 bg-gray-50 px-4 py-2 rounded-lg border border-gray-100">
                       Halaman {currentPage} dari {totalPages}
                     </span>
-
                     <button
-                      onClick={() =>
-                        fetchProductReviews(product.id, currentPage + 1)
-                      }
+                      onClick={() => fetchProductReviews(product.id, currentPage + 1)}
                       disabled={currentPage === totalPages}
                       className="flex items-center justify-center p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-100 hover:text-chester-pink transition disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
-                      title="Halaman Selanjutnya"
                     >
                       <ChevronRight size={20} />
                     </button>
@@ -925,60 +964,9 @@ export default function ProductPage() {
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
-                {relatedProducts.map((rel) => {
-                  const relPrice =
-                    rel.has_variant === 1
-                      ? Number(rel.min_v_price || 0)
-                      : Number(rel.price || 0);
-                  const relOriginalPrice =
-                    rel.has_variant === 1
-                      ? Number(rel.min_v_original_price || 0)
-                      : Number(rel.original_price || 0);
-
-                  return (
-                    <Link
-                      key={rel.id}
-                      to={`/product/${rel.slug}`}
-                      className="group font-geova block cursor-pointer"
-                    >
-                      <div className="aspect-[4/5] overflow-hidden mb-4 bg-gray-100 relative rounded-lg">
-                        <img
-                          src={getImageUrl(rel.primary_image)}
-                          alt={rel.name}
-                          loading="lazy"
-                          className={`w-full h-full object-cover transition-transform duration-500 ${rel.status !== "available" ? "opacity-70 grayscale" : "group-hover:scale-105"}`}
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = "/placeholder.png";
-                          }}
-                        />
-                        {rel.status === "sold" && (
-                          <span className="absolute top-2 left-2 bg-gray-900 text-white text-[10px] font-bold uppercase tracking-wider px-2 py-1 shadow-sm z-10 rounded">
-                            Sold Out
-                          </span>
-                        )}
-                      </div>
-
-                      <h3 className="text-sm font-medium text-chester-text group-hover:text-chester-pink transition mb-1 line-clamp-1">
-                        {rel.name}
-                      </h3>
-
-                      <div className="flex flex-wrap items-center gap-2 mt-1">
-                        <p className="text-sm font-semibold text-chester-pink">
-                          {relOriginalPrice > 0
-                            ? formatRupiah(relOriginalPrice)
-                            : formatRupiah(relPrice)}
-                        </p>
-
-                        {relOriginalPrice > 0 && (
-                          <p className="text-[11px] text-gray-400 line-through decoration-gray-300 font-medium">
-                            {formatRupiah(relPrice)}
-                          </p>
-                        )}
-                      </div>
-                    </Link>
-                  );
-                })}
+                {relatedProducts.map((rel) => (
+                  <RelatedProductCard key={rel.id} product={rel} />
+                ))}
               </div>
               <Link
                 to="/products"
@@ -995,79 +983,43 @@ export default function ProductPage() {
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
               <div className="flex justify-between items-center p-5 border-b border-gray-100 bg-gray-50">
                 <h3 className="font-bold text-gray-800">Edit Ulasan Saya</h3>
-                <button
-                  onClick={() => setEditModal({ ...editModal, isOpen: false })}
-                  className="text-gray-400 hover:text-gray-600 transition-colors"
-                >
+                <button onClick={() => setEditModal({ ...editModal, isOpen: false })} className="text-gray-400 hover:text-gray-600 transition-colors">
                   <X size={20} />
                 </button>
               </div>
-
               <form onSubmit={handleSubmitEditReview} className="p-6">
                 <div className="mb-5 text-center">
-                  <label className="block text-sm font-bold text-gray-700 mb-3">
-                    Berapa bintang untuk produk ini?
-                  </label>
+                  <label className="block text-sm font-bold text-gray-700 mb-3">Berapa bintang untuk produk ini?</label>
                   <div className="flex justify-center gap-2 text-gray-300">
                     {[1, 2, 3, 4, 5].map((starValue) => (
                       <button
                         type="button"
                         key={starValue}
-                        onClick={() =>
-                          setEditModal({ ...editModal, rating: starValue })
-                        }
+                        onClick={() => setEditModal({ ...editModal, rating: starValue })}
                         className="hover:scale-110 transition-transform focus:outline-none"
                       >
-                        <Star
-                          size={32}
-                          fill={
-                            starValue <= editModal.rating ? "#facc15" : "none"
-                          }
-                          color={
-                            starValue <= editModal.rating
-                              ? "#facc15"
-                              : "currentColor"
-                          }
-                        />
+                        <Star size={32} fill={starValue <= editModal.rating ? "#facc15" : "none"} color={starValue <= editModal.rating ? "#facc15" : "currentColor"} />
                       </button>
                     ))}
                   </div>
                 </div>
-
                 <div className="mb-6">
-                  <label className="block text-sm font-bold text-gray-700 mb-2">
-                    Ceritakan pengalaman Anda
-                  </label>
+                  <label className="block text-sm font-bold text-gray-700 mb-2">Ceritakan pengalaman Anda</label>
                   <textarea
                     required
                     rows={4}
                     value={editModal.comment}
-                    onChange={(e) =>
-                      setEditModal({ ...editModal, comment: e.target.value })
-                    }
+                    onChange={(e) => setEditModal({ ...editModal, comment: e.target.value })}
                     placeholder="Bagaimana kualitas bahan, jahitan, atau sablonnya?"
                     className="w-full p-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-chester-pink focus:ring-1 focus:ring-chester-pink transition-colors"
                   ></textarea>
                 </div>
-
                 <div className="flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setEditModal({ ...editModal, isOpen: false })}
-                    className="px-5 py-2.5 text-sm font-bold text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
-                  >
+                  <button type="button" onClick={() => setEditModal({ ...editModal, isOpen: false })} className="px-5 py-2.5 text-sm font-bold text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors">
                     Batal
                   </button>
-                  <button
-                    type="submit"
-                    disabled={editModal.isSubmitting}
-                    className="px-5 py-2.5 text-sm font-bold text-white bg-chester-pink rounded-lg hover:bg-pink-600 transition-colors disabled:opacity-50 flex items-center gap-2"
-                  >
-                    {editModal.isSubmitting ? (
-                      <span className="animate-pulse">Menyimpan...</span>
-                    ) : (
-                      "Simpan Perubahan"
-                    )}
+                  <button type="submit" disabled={editModal.isSubmitting} className="px-5 py-2.5 text-sm font-bold text-white bg-chester-pink rounded-lg hover:bg-pink-600 transition-colors disabled:opacity-50 flex items-center gap-2">
+                    {editModal.isSubmitting ? <span className="animate-pulse">Menyimpan...</span> : "Simpan Perubahan"}
                   </button>
                 </div>
               </form>

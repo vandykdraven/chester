@@ -177,7 +177,6 @@ app.get("/api/products", async (req, res) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 12;
     const search = req.query.search || "";
-    // Menangkap parameter category (kini berupa slug, contoh: "tops,pants")
     const category = req.query.category || "";
     const maxPrice = req.query.maxPrice || 3000000;
     const availability = req.query.availability || "all";
@@ -185,7 +184,6 @@ app.get("/api/products", async (req, res) => {
 
     const offset = (page - 1) * limit;
 
-    // DIPERBARUI: Menambahkan LEFT JOIN ke tabel product_categories
     let baseQuery = `
       FROM products p
       LEFT JOIN product_categories pc ON p.category_id = pc.id
@@ -201,24 +199,25 @@ app.get("/api/products", async (req, res) => {
       queryParams.push(`%${search}%`);
     }
 
-    // DIPERBARUI: Logika filter menggunakan array slug (string)
     if (category) {
       const catArray = category
         .split(",")
-        .map((slug) => slug.trim()) // Membersihkan spasi di sekitar slug
-        .filter((slug) => slug.length > 0); // Memastikan slug tidak kosong
+        .map((slug) => slug.trim())
+        .filter((slug) => slug.length > 0);
 
       if (catArray.length > 0) {
-        // Menggunakan kolom pc.slug dari tabel product_categories
         whereClauses.push(`pc.slug IN (${catArray.map(() => "?").join(",")})`);
         queryParams.push(...catArray);
       }
     }
 
-    // Menambahkan p.slug agar frontend bisa memakai data slug
+    // =======================================================================
+    // DIPERBARUI: Menambahkan subquery JSON_ARRAYAGG untuk mengambil array galeri
+    // =======================================================================
     let selectClause = `
       SELECT p.id, p.name, p.slug, p.category_id, p.price, p.original_price, p.stock, p.status, p.has_variant, p.sku, p.created_at, 
       pi.image_url AS primary_image, 
+      (SELECT JSON_ARRAYAGG(image_url) FROM product_images WHERE product_id = p.id AND is_primary = 0) AS gallery,
       MIN(pv.price) AS min_v_price, MAX(pv.price) AS max_v_price, 
       MIN(pv.original_price) AS min_v_original_price, SUM(pv.stock) AS total_v_stock
     `;

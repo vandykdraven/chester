@@ -8,6 +8,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import logo from "./assets/logo.png";
+import logoWhite from "./assets/logo-white.png";
 import { Search, User, ShoppingBag, Menu, X, Trash2 } from "lucide-react";
 
 // Menggunakan master API dan helper gambar untuk standarisasi
@@ -30,6 +31,7 @@ import Wishlist from "./pages/Wishlist";
 import Checkout from "./pages/Checkout";
 import StaticPage from "./pages/StaticPage";
 import SEOTracker from "./components/SEOTracker";
+import FloatingWhatsApp from "./components/FloatingWhatsApp";
 
 // Import Halaman Admin
 import AdminLayout from "./pages/admin/AdminLayout";
@@ -66,7 +68,7 @@ const formatRupiah = (angka) => {
 };
 
 // =======================================================================
-// KOMPONEN HEADER
+// KOMPONEN HEADER (VERSI PINK)
 // =======================================================================
 const Header = ({ setIsCartOpen, cartCount }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -171,9 +173,12 @@ const Header = ({ setIsCartOpen, cartCount }) => {
 
   return (
     <>
-      <header className="bg-white border-b border-gray-100 font-geova sticky top-0 z-40">
+      {/* UBAH WARNA BACKGROUND KE PINK: bg-chester-pink, tambahkan shadow-md */}
+      <header className="bg-chester-pink shadow-md font-geova sticky top-0 z-40">
+        
+        {/* PROMO BANNER: Ubah ke bg-pink-600 atau tambah border bawah agar tidak menyatu dengan navbar pink */}
         {activeVouchers.length > 0 && (
-          <div className="bg-chester-pink text-white text-xs py-2 px-4 relative overflow-hidden min-h-[36px] flex justify-center items-center">
+          <div className="bg-pink-600 border-b border-pink-500/50 text-white text-xs py-2 px-4 relative overflow-hidden min-h-[36px] flex justify-center items-center">
             {activeVouchers.map((voucher, index) => (
               <div
                 key={voucher.id || index}
@@ -191,7 +196,7 @@ const Header = ({ setIsCartOpen, cartCount }) => {
                 </span>
                 <Link
                   to="/vouchers"
-                  className="underline font-bold hover:text-pink-200 transition bg-white text-chester-pink px-2 py-0.5 rounded-full ml-2"
+                  className="underline font-bold hover:text-pink-100 transition bg-white text-chester-pink px-2 py-0.5 rounded-full ml-2"
                 >
                   Klaim Voucher
                 </Link>
@@ -202,26 +207,29 @@ const Header = ({ setIsCartOpen, cartCount }) => {
 
         <div className="container mx-auto px-4 py-3 flex items-center justify-between">
           <div className="flex items-center">
+            {/* Tombol Hamburger Mobile diubah ke warna putih */}
             <button className="lg:hidden mr-4" onClick={() => setIsMobileMenuOpen(true)}>
-              <Menu className="h-6 w-6 text-chester-text" />
+              <Menu className="h-6 w-6 text-white hover:text-pink-200 transition" />
             </button>
             <Link to="/">
-              <img src={logo} alt="Chester Collection Logo" className="h-12 lg:h-16" />
+              {/* Gunakan logoWhite */}
+              <img src={logoWhite} alt="Chester Collection Logo" className="h-12 lg:h-16" />
             </Link>
           </div>
 
           <nav className="hidden lg:flex flex-grow justify-center items-center gap-8">
-            <Link to="/" className="text-sm font-bold text-chester-text hover:text-chester-pink transition">
+            {/* Semua teks menu diubah menjadi text-white */}
+            <Link to="/" className="text-sm font-bold text-white hover:text-pink-200 transition">
               Beranda
             </Link>
-            <Link to="/products" className="text-sm font-bold text-chester-text hover:text-chester-pink transition">
+            <Link to="/products" className="text-sm font-bold text-white hover:text-pink-200 transition">
               Katalog
             </Link>
             {dynamicMenus.map((menu) => (
               <Link
                 key={menu.id}
                 to={`/products?category=${menu.slug}`}
-                className="text-sm font-bold text-chester-text hover:text-chester-pink transition"
+                className="text-sm font-bold text-white hover:text-pink-200 transition"
               >
                 {menu.name}
               </Link>
@@ -230,21 +238,25 @@ const Header = ({ setIsCartOpen, cartCount }) => {
 
           <div className="flex items-center gap-4 lg:gap-5">
             <button>
-              <Search className="h-5 w-5 text-chester-text hover:text-chester-pink transition" />
+              {/* Ikon Pencarian diubah ke warna putih */}
+              <Search className="h-5 w-5 text-white hover:text-pink-200 transition" />
             </button>
             <button
               onClick={handleProfileClick}
-              className="flex items-center gap-1.5 hover:text-chester-pink transition cursor-pointer"
+              className="flex items-center gap-1.5 hover:text-pink-200 transition cursor-pointer text-white"
               title={isLoggedIn ? "Profil Saya" : "Masuk Akun"}
             >
+              {/* Ikon Profil diubah ke warna putih */}
               <User className="h-5 w-5 text-inherit" />
               {isLoggedIn && customerName && (
                 <span className="text-sm font-bold hidden sm:block">Hai, {customerName}</span>
               )}
             </button>
             <button onClick={() => setIsCartOpen(true)} className="flex items-center gap-1 group relative">
-              <ShoppingBag className="h-5 w-5 text-chester-text group-hover:text-chester-pink transition" />
-              <span className="absolute -top-1.5 -right-2 bg-chester-pink text-white text-[10px] font-bold h-4 w-4 rounded-full flex items-center justify-center shadow">
+              {/* Ikon Keranjang diubah ke warna putih */}
+              <ShoppingBag className="h-5 w-5 text-white group-hover:text-pink-200 transition" />
+              {/* Badge keranjang dibalik warnanya: bg-white text-chester-pink */}
+              <span className="absolute -top-1.5 -right-2 bg-white text-chester-pink text-[10px] font-bold h-4 w-4 rounded-full flex items-center justify-center shadow">
                 {cartCount}
               </span>
             </button>
@@ -252,7 +264,7 @@ const Header = ({ setIsCartOpen, cartCount }) => {
         </div>
       </header>
 
-      {/* MOBILE MENU */}
+      {/* MOBILE MENU (Tetap warna putih agar mudah dibaca di layar HP) */}
       <div
         className={`fixed inset-0 z-50 bg-black/50 lg:hidden transition-opacity duration-300 ${isMobileMenuOpen ? "opacity-100 visible" : "opacity-0 invisible"}`}
         onClick={() => setIsMobileMenuOpen(false)}
@@ -262,6 +274,7 @@ const Header = ({ setIsCartOpen, cartCount }) => {
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex justify-between items-center mb-10 border-b border-gray-100 pb-4">
+            {/* Menu mobile tetap menggunakan logo warna aslinya karena backgroundnya putih */}
             <img src={logo} alt="Logo" className="h-8" />
             <button onClick={() => setIsMobileMenuOpen(false)}>
               <X className="h-6 w-6 text-gray-400 hover:text-chester-pink" />
@@ -387,7 +400,7 @@ const Footer = () => {
 };
 
 // =======================================================================
-// KOMPONEN TRACKER BACKGROUND
+// KOMPONEN TRACKER BACKGROUND (REVISI PERLINDUNGAN DATABASE)
 // =======================================================================
 function PageTracker() {
   const location = useLocation();
@@ -398,11 +411,19 @@ function PageTracker() {
         let productId = null;
         if (location.pathname.startsWith("/product/")) {
           const pathParts = location.pathname.split("/");
-          productId = pathParts[pathParts.length - 1];
+          const lastPart = pathParts[pathParts.length - 1]; // Mengambil ujung URL
+
+          // KOREKSI ANALITIS: Cek apakah ujung URL murni berisi angka
+          // Regex /^\d+$/ memastikan hanya angka (0-9) yang lolos.
+          // Jika ujung URL adalah slug teks seperti "def", kode ini dilewati (productId tetap null).
+          if (/^\d+$/.test(lastPart)) {
+            productId = parseInt(lastPart, 10);
+          }
         }
+        
         await api.post("/analytics/track", {
           page_url: location.pathname,
-          product_id: productId || null,
+          product_id: productId, // Akan mengirim null jika bukan angka, mencegah database crash
         });
       } catch (error) {
         console.error("Gagal mengirim log aktivitas pembeli:", error);
@@ -617,6 +638,8 @@ export default function App() {
                   />
                 </Routes>
               </div>
+
+              <FloatingWhatsApp />
 
               <Footer />
 
