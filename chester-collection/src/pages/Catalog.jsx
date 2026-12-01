@@ -263,6 +263,7 @@ export default function Catalog() {
         availability: availability,
         maxPrice: priceRange,
         search: searchQuery,
+        status: "available",
       });
 
       if (selectedCategories.length > 0) {

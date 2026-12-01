@@ -22,10 +22,10 @@ import {
   Menu as MenuIcon,
   BarChart,
   ShieldAlert,
-  Globe, // Tambahan ikon untuk Sitemap
+  Globe,
+  Receipt, // Ikon baru untuk menu Pajak
 } from "lucide-react";
 
-// KOREKSI: Menggunakan Master API, BUKAN axios mentah
 import api from "../../api"; 
 
 export default function Settings() {
@@ -44,12 +44,13 @@ export default function Settings() {
   const [showAreaDropdown, setShowAreaDropdown] = useState(false);
   const dropdownRef = useRef(null);
 
-  // 1. STATE FORM PENGATURAN UMUM & NOTIFIKASI
+  // 1. STATE FORM PENGATURAN UMUM
   const [formData, setFormData] = useState({
     shop_name: "",
     shop_phone: "",
     store_area_id: "",
     shop_address: "",
+    tax_ppn: "", // State PPn tetap ada
     biteship_api_key: "",
     smtp_host: "",
     smtp_port: "",
@@ -91,7 +92,6 @@ export default function Settings() {
     newPassword: "",
   });
 
-  // STATE BARU UNTUK SITEMAP
   const [isGeneratingSitemap, setIsGeneratingSitemap] = useState(false);
 
   useEffect(() => {
@@ -131,7 +131,6 @@ export default function Settings() {
       const response = await api.get(`/settings`);
       if (response.data.success) {
         const apiData = response.data.data;
-
         setFormData((prev) => ({ ...prev, ...apiData }));
 
         if (apiData.payment_accounts) {
@@ -335,7 +334,6 @@ export default function Settings() {
     }
   };
 
-  // FUNGSI BARU: Generate Sitemap SEO
   const handleGenerateSitemap = async () => {
     setIsGeneratingSitemap(true);
     try {
@@ -374,7 +372,6 @@ export default function Settings() {
 
   return (
     <div className="max-w-6xl mx-auto pb-12 relative">
-      {/* ALERTS */}
       {customAlert.show && (
         <div className="fixed top-6 right-6 z-50 animate-bounce">
           <div
@@ -390,7 +387,6 @@ export default function Settings() {
         </div>
       )}
 
-      {/* HEADER */}
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-chester-text mb-1 flex items-center gap-2">
           <SettingsIcon size={24} className="text-chester-pink" /> Pengaturan Sistem
@@ -411,6 +407,9 @@ export default function Settings() {
           <TabButton id="shipping" icon={<Truck size={18} />} label="API Logistik" />
           <TabButton id="notification" icon={<Bell size={18} />} label="Notifikasi (Email & WA)" />
           <TabButton id="payment" icon={<CreditCard size={18} />} label="Pembayaran" />
+          
+          {/* MENU BARU: PAJAK DITAMBAHKAN DI SINI */}
+          <TabButton id="tax" icon={<Receipt size={18} />} label="Pajak (PPn)" />
 
           <div className="text-xs font-bold text-gray-400 uppercase tracking-wider px-4 mb-2 mt-6">
             Marketing & SEO
@@ -428,6 +427,7 @@ export default function Settings() {
 
         {/* CONTENT AREA */}
         <div className="md:col-span-3">
+          
           {/* TAB 1: INFORMASI TOKO */}
           {activeTab === "general" && (
             <form onSubmit={handleSaveSettings} className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-100 shadow-sm min-h-[400px] animate-fade-in flex flex-col gap-6">
@@ -435,16 +435,23 @@ export default function Settings() {
                 <h2 className="text-lg font-bold text-gray-800 mb-1">Informasi Dasar Toko</h2>
                 <p className="text-xs text-gray-500">Data ini digunakan untuk keperluan struk dan lokasi awal pengiriman (Origin).</p>
               </div>
+              
               <div>
                 <label className="block text-sm font-bold text-gray-700 mb-2">Nama Toko</label>
-                <input type="text" name="shop_name" value={formData.shop_name || ""} onChange={handleChangeSetting} className="w-full border px-4 py-2.5 rounded-lg focus:border-chester-pink outline-none" />
+                <input 
+                  type="text" 
+                  name="shop_name" 
+                  value={formData.shop_name || ""} 
+                  onChange={handleChangeSetting} 
+                  className="w-full border px-4 py-2.5 rounded-lg focus:border-chester-pink outline-none" 
+                />
               </div>
+              
               <div className="flex flex-col sm:flex-row gap-4">
                 <div className="w-full">
                   <label className="block text-sm font-bold text-gray-700 mb-2">Nomor WhatsApp (CS)</label>
                   <input type="text" name="shop_phone" value={formData.shop_phone || ""} onChange={handleChangeSetting} className="w-full border px-4 py-2.5 rounded-lg focus:border-chester-pink outline-none" />
                 </div>
-                {/* FORM PENCARIAN AREA ID BITESHIP */}
                 <div className="w-full relative" ref={dropdownRef}>
                   <label className="block text-sm font-bold text-gray-700 mb-2 text-chester-pink flex items-center gap-1">
                     Area ID Pengiriman (Origin) <span className="text-red-500">*</span>
@@ -486,13 +493,15 @@ export default function Settings() {
                   )}
                 </div>
               </div>
+              
               <div>
                 <label className="block text-sm font-bold text-gray-700 mb-2">Alamat Fisik Toko</label>
                 <textarea name="shop_address" value={formData.shop_address || ""} onChange={handleChangeSetting} rows="3" className="w-full border px-4 py-3 rounded-lg focus:border-chester-pink outline-none resize-none" placeholder="Nama jalan, gedung, RT/RW..."></textarea>
               </div>
 
-              {/* INPUT MEDIA SOSIAL */}
-              <div className="pt-6 border-t border-gray-100">
+              {/* Input PPn sudah dihapus dari tab ini sesuai permintaan */}
+
+              <div className="pt-6 border-t border-gray-100 mt-2">
                 <div className="flex items-center gap-2 mb-4">
                   <Share2 className="text-gray-400" size={18} />
                   <h3 className="text-sm font-bold text-gray-800">Tautan Media Sosial</h3>
@@ -679,10 +688,46 @@ export default function Settings() {
             </form>
           )}
 
-          {/* --- TAB 8: INTEGRASI & PELACAKAN (DITAMBAH SITEMAP!) --- */}
+          {/* TAB BARU: PAJAK */}
+          {activeTab === "tax" && (
+            <form onSubmit={handleSaveSettings} className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-100 shadow-sm min-h-[400px] animate-fade-in flex flex-col gap-6">
+              <div>
+                <h2 className="text-lg font-bold text-gray-800 mb-1">Pengaturan Pajak (PPn)</h2>
+                <p className="text-xs text-gray-500">Tentukan persentase Pajak Pertambahan Nilai yang akan dibebankan kepada pelanggan saat checkout.</p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-bold text-gray-700 mb-2">Persentase Pajak PPn (%)</label>
+                <div className="relative w-full sm:w-1/3 md:w-1/4">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    name="tax_ppn"
+                    value={formData.tax_ppn || ""}
+                    onChange={handleChangeSetting}
+                    placeholder="0"
+                    className="w-full border px-4 py-2.5 pr-10 rounded-lg focus:border-chester-pink outline-none bg-gray-50 text-right"
+                  />
+                  <span className="absolute right-4 top-2.5 font-bold text-gray-400">%</span>
+                </div>
+                <p className="text-[11px] text-gray-500 mt-2 leading-relaxed">
+                  * Biarkan 0 atau kosongkan jika toko Anda tidak memungut pajak.<br/>
+                  * Pajak ini bersifat global dan akan dihitung otomatis dari subtotal pesanan.
+                </p>
+              </div>
+
+              <div className="border-t border-gray-100 pt-4 mt-auto">
+                <button type="submit" disabled={isSaving} className="bg-chester-pink text-white px-6 py-2.5 rounded-lg text-sm font-bold flex items-center gap-2 w-max shadow-sm">
+                  <Save size={18} /> Simpan Pengaturan Pajak
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 8: INTEGRASI & PELACAKAN */}
           {activeTab === "integration" && (
             <div className="flex flex-col gap-6">
-              {/* TOMBOL SITEMAP GENERATOR */}
               <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm animate-fade-in">
                 <h2 className="text-lg font-bold text-gray-800 mb-2">Alat SEO Otomatis (Sitemap)</h2>
                 <p className="text-sm text-gray-500 mb-5">
@@ -701,7 +746,6 @@ export default function Settings() {
                 </button>
               </div>
 
-              {/* FORM TRACKING SEO LAINNYA */}
               <form onSubmit={handleSaveSettings} className="bg-white p-6 sm:p-8 rounded-2xl border border-gray-100 shadow-sm animate-fade-in flex flex-col gap-6">
                 <div>
                   <h2 className="text-lg font-bold text-gray-800 mb-1">Integrasi Marketing & Pelacakan</h2>

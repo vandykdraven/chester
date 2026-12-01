@@ -1,9 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import api from "../api"; // Menggunakan file konfigurasi master API
+import api from "../api"; 
 import { getImageUrl } from "../utils/imageHelper";
-
-// KOMPONEN SEO BARU UNTUK OPTIMASI BERANDA
 import SEO from "../components/SEO";
 
 const formatRupiah = (angka) => {
@@ -15,22 +13,19 @@ const formatRupiah = (angka) => {
 };
 
 // =======================================================================
-// SUB-KOMPONEN BARU: PEMUAT GAMBAR CERDAS (SKELETON LOADER)
+// SUB-KOMPONEN: PEMUAT GAMBAR CERDAS (SKELETON LOADER)
 // =======================================================================
 const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
-  // State untuk melacak apakah gambar sudah 100% selesai diunduh oleh browser
   const [isLoaded, setIsLoaded] = useState(false);
 
   return (
     <>
-      {/* 1. SKELETON: Kotak abu-abu berkedip tampil selama gambar belum loaded */}
       {!isLoaded && isActive && (
         <div className="absolute inset-0 bg-gray-200 animate-pulse z-0 flex items-center justify-center">
            <span className="text-[10px] text-gray-400 font-bold tracking-widest uppercase">Memuat</span>
         </div>
       )}
 
-      {/* 2. GAMBAR ASLI: Disembunyikan (opacity-0) sampai isLoaded bernilai true */}
       <img
         src={src}
         alt={alt}
@@ -44,7 +39,7 @@ const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
         onError={(e) => {
           e.currentTarget.onerror = null;
           e.currentTarget.src = "/placeholder.png";
-          setIsLoaded(true); // Matikan skeleton jika gambar error/gagal
+          setIsLoaded(true); 
         }}
       />
     </>
@@ -52,7 +47,7 @@ const ImageLayer = ({ src, alt, isActive, isHovered, stockStatus }) => {
 };
 
 // =======================================================================
-// KOMPONEN PRODUCT CARD (DENGAN SKELETON LOADER)
+// KOMPONEN PRODUCT CARD
 // =======================================================================
 const ProductCard = ({ slug, images, name, price, original_price, status = "available" }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -60,7 +55,6 @@ const ProductCard = ({ slug, images, name, price, original_price, status = "avai
   const [isVisible, setIsVisible] = useState(false);
   const cardRef = useRef(null);
 
-  // Sensor Layar
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => setIsVisible(entry.isIntersecting),
@@ -72,7 +66,6 @@ const ProductCard = ({ slug, images, name, price, original_price, status = "avai
     };
   }, []);
 
-  // Logika Auto-Slide
   useEffect(() => {
     let timer;
     let startDelay;
@@ -106,7 +99,6 @@ const ProductCard = ({ slug, images, name, price, original_price, status = "avai
         onMouseLeave={() => setIsHovered(false)}
         className="aspect-[4/5] overflow-hidden mb-4 bg-gray-100 relative rounded-lg"
       >
-        {/* REVISI: Memanggil ImageLayer untuk setiap gambar */}
         {images.map((imgSrc, idx) => (
           <ImageLayer 
             key={idx}
@@ -192,19 +184,17 @@ const NewArrivals = () => {
 
   useEffect(() => {
     const fetchLatestProducts = async () => {
-      const cachedLatest = sessionStorage.getItem("chester_latest_arrivals");
+      const cachedLatest = sessionStorage.getItem("chester_latest_arrivals_v2");
       if (cachedLatest) {
         setProducts(JSON.parse(cachedLatest));
         return;
       }
 
       try {
-        const res = await api.get(`/products`); 
+        const res = await api.get(`/products?status=available`);
         if (res.data.success) {
-          const activeProducts = res.data.data.filter(
-            (p) => p.status === "available",
-          );
-          const sortedLatest = activeProducts
+          // KOREKSI: Langsung urutkan res.data.data tanpa filter activeProducts
+          const sortedLatest = res.data.data
             .sort((a, b) => b.id - a.id)
             .slice(0, 4);
 
@@ -243,37 +233,26 @@ const NewArrivals = () => {
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
             {products.map((p) => {
-              // 1. Masukkan gambar utama ke urutan pertama
               let imageList = [getImageUrl(p.primary_image)];
               
-              // 2. PERBAIKAN LOGIKA PARSING GALERI YANG LEBIH CERDAS
               if (p.gallery) {
                 try {
                   let parsedGallery;
-                  
-                  // Cek tipe datanya terlebih dahulu
                   if (Array.isArray(p.gallery)) {
-                    // Jika driver database sudah merubahnya jadi Array, langsung gunakan
                     parsedGallery = p.gallery;
                   } else if (typeof p.gallery === 'string') {
-                    // Jika masih berupa string teks, kita terjemahkan
                     parsedGallery = JSON.parse(p.gallery);
                   }
 
-                  // Masukkan semua gambar galeri (yang tidak kosong) ke dalam imageList
                   if (Array.isArray(parsedGallery)) {
                     parsedGallery.forEach(img => {
                       if (img) imageList.push(getImageUrl(img)); 
                     });
                   }
                 } catch(error) {
-                  // Jika masih gagal, tampilkan pesan error di console browser
                   console.error("Gagal memproses galeri untuk produk:", p.name, error);
                 }
               }
-
-              // 3. RADAR DEBUGGING (Untuk melihat hasil akhirnya di Console Browser)
-              console.log(`Radar Produk [${p.name}]: Punya ${imageList.length} gambar`, imageList);
 
               const price = p.has_variant === 1 ? Number(p.min_v_price) : Number(p.price);
               const original_price = p.has_variant === 1 ? Number(p.min_v_original_price) : Number(p.original_price);
@@ -282,7 +261,7 @@ const NewArrivals = () => {
                 <ProductCard
                   key={p.id}
                   slug={p.slug}
-                  images={imageList} // Lempar array gambar yang sudah aman ke komponen ProductCard
+                  images={imageList} 
                   name={p.name}
                   price={price}
                   original_price={original_price}

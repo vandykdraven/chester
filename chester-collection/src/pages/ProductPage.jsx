@@ -343,7 +343,7 @@ export default function ProductPage() {
 
   const fetchRelatedProducts = async (categoryId, currentProductId) => {
     try {
-      const res = await api.get(`/products`);
+      const res = await api.get(`/products?status=available`);
       if (res.data.success) {
         let filtered = res.data.data.filter((p) => p.id !== currentProductId);
         if (categoryId) {

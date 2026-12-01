@@ -181,6 +181,9 @@ app.get("/api/products", async (req, res) => {
     const maxPrice = req.query.maxPrice || 3000000;
     const availability = req.query.availability || "all";
     const sortBy = req.query.sortBy || "terbaru";
+    
+    // === TAMBAHAN BARU: Menangkap parameter status dari URL ===
+    const statusFilter = req.query.status || "";
 
     const offset = (page - 1) * limit;
 
@@ -211,9 +214,12 @@ app.get("/api/products", async (req, res) => {
       }
     }
 
-    // =======================================================================
-    // DIPERBARUI: Menambahkan subquery JSON_ARRAYAGG untuk mengambil array galeri
-    // =======================================================================
+    // === TAMBAHAN BARU: Menyisipkan filter status ke SQL WHERE ===
+    if (statusFilter === "available" || statusFilter === "draft") {
+      whereClauses.push("p.status = ?");
+      queryParams.push(statusFilter);
+    }
+
     let selectClause = `
       SELECT p.id, p.name, p.slug, p.category_id, p.price, p.original_price, p.stock, p.status, p.has_variant, p.sku, p.created_at, 
       pi.image_url AS primary_image, 
