@@ -7,7 +7,9 @@ import {
   Copy,
   Check,
 } from "lucide-react";
-import axios from "axios";
+import api from "../api";
+import { formatRupiah } from "../utils/orderPricing";
+import OrderPriceSummary from "../components/OrderPriceSummary";
 
 export default function PaymentConfirmation() {
   const { orderId } = useParams();
@@ -15,7 +17,7 @@ export default function PaymentConfirmation() {
 
   const [orderData, setOrderData] = useState(null);
   const [storeSettings, setStoreSettings] = useState({});
-  const [storeBankAccounts, setStoreBankAccounts] = useState([]); // State khusus untuk array rekening
+  const [storeBankAccounts, setStoreBankAccounts] = useState([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [copiedIndex, setCopiedIndex] = useState(null);
@@ -27,61 +29,23 @@ export default function PaymentConfirmation() {
   const initConfirmationData = async () => {
     setIsLoading(true);
     try {
-      const orderRes = await axios.get(
-        `${import.meta.env.VITE_API_URL}/orders/${orderId}`,
-      );
-      const settingsRes = await axios.get(
-        `${import.meta.env.VITE_API_URL}/settings`,
-      );
-
-      if (orderRes.data.success) {
-        const orderData = orderRes.data.data;
-        setOrderData(orderData);
-
-        // ---> TAMBAHAN META PIXEL: Purchase <---
-        // Merekam pembelian yang berhasil dengan total Rupiah yang tepat
-        try {
-          if (window.fbq) {
-            // Mencegah konversi dicatat berulang kali jika user me-refresh halaman (opsional,
-            // tapi praktik baik untuk data yang lebih akurat). Kita gunakan localStorage
-            const pixelRecorded = localStorage.getItem(
-              `pixel_purchase_recorded_${orderId}`,
+      const [orderRes, settingsRes] = await Promise.all([
+        api.get(`/orders/${orderId}`), api.get(`/settings`), ]);  if (orderRes.data.success) { const fetchedOrder = orderRes.data.data; setOrderData(fetchedOrder);  try { if (window.fbq) { const pixelRecorded = localStorage.getItem( `pixel_purchase_recorded_${orderId}`,
             );
 
             if (!pixelRecorded) {
               window.fbq("track", "Purchase", {
-                value: orderData.total_amount || orderData.grand_total,
+                value: Number(
+                  fetchedOrder.total_amount || fetchedOrder.grand_total || 0,
+                ),
                 currency: "IDR",
-                content_ids: [orderId], // Opsional: ID pesanan
+                content_ids: [orderId],
                 content_type: "product_group",
               });
-              // Tandai agar tidak tercatat ganda jika di refresh
               localStorage.setItem(
-                `pixel_purchase_recorded_${orderId}`,
-                "true",
-              );
-            }
-          }
-        } catch (fbqError) {
-          console.error("Meta Pixel Error (Purchase):", fbqError);
-        }
-        // ----------------------------------------
-      }
-
-      if (settingsRes.data.success) {
-        const apiSettings = settingsRes.data.data;
-        setStoreSettings(apiSettings);
-
-        // Parse kembali ke bentuk Array
-        if (apiSettings.payment_accounts) {
-          try {
-            const parsedAccounts = JSON.parse(apiSettings.payment_accounts);
-
-            // LOGIKA FILTER: Ambil nama bank pilihan dari halaman Checkout
-            const chosenBank = localStorage.getItem(`payment_for_${orderId}`);
+                `pixel_purchase_recorded_${orderId}`, "true", ); } } } catch (fbqError) { console.error("Meta Pixel Error (Purchase):", fbqError); } }  if (settingsRes.data.success) { let apiSettings = settingsRes.data.data; if (Array.isArray(apiSettings)) { const mapped = {}; apiSettings.forEach( (item) => (mapped[item.setting_key] = item.setting_value), ); apiSettings = mapped; }  setStoreSettings(apiSettings);  if (apiSettings.payment_accounts) { try { const parsedAccounts = JSON.parse(apiSettings.payment_accounts); const chosenBank = localStorage.getItem(`payment_for_${orderId}`);
 
             if (chosenBank) {
-              // Jika ada pilihan, saring agar hanya bank tersebut yang tampil
               const filteredAccounts = parsedAccounts.filter(
                 (acc) => acc.bank_name === chosenBank,
               );
@@ -122,60 +86,31 @@ export default function PaymentConfirmation() {
       formattedPhone = "62" + formattedPhone.substring(1);
     }
 
-    const totalRupiah = new Intl.NumberFormat("id-ID", {
-      style: "currency",
-      currency: "IDR",
-      minimumFractionDigits: 0,
-    }).format(orderData.total_amount || orderData.grand_total);
+    const totalRupiah = formatRupiah(
+      orderData.total_amount || orderData.grand_total,
+    );
+    const taxRate = Number(orderData.tax_rate || 0);
+    const taxAmount = Number(orderData.tax_amount || 0);
+    const taxLine =
+      taxRate > 0 && taxAmount > 0
+        ? `• PPn (${taxRate}\%) :${formatRupiah(taxAmount)}\n`
+        : "";
 
-    // Ambil nama bank yang tampil untuk dimasukkan ke teks laporan WA
     const bankTujuan =
       storeBankAccounts.length === 1 ? storeBankAccounts[0].bank_name : "Toko";
 
     const textTemplate =
       `Halo Admin, saya ingin mengonfirmasi pembayaran pesanan saya.\n\n` +
       `*Detail Pesanan:*\n` +
-      `• No. Pesanan : #${orderId}\n` +
+      `• No. Invoice  : ${orderData.invoice_number || `#${orderId}`}\n` +
       `• Nama Pembeli : ${orderData.customer_name || "Pelanggan"}\n` +
-      `• Bank Tujuan  : ${bankTujuan}\n` +
+      `• Bank Tujuan  : ${bankTujuan}\n` + `${taxLine}` +
       `• Total Transfer: *${totalRupiah}*\n\n` +
       `Berikut saya lampirkan foto bukti transfernya. Mohon segera diproses ya Min, terima kasih!`;
 
     const encodedText = encodeURIComponent(textTemplate);
-    const waUrl = `https://wa.me/${formattedPhone}?text=${encodedText}`;
-
-    window.open(waUrl, "_blank");
-    navigate("/orders");
-  };
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-8 w-8 border-4 border-chester-pink border-t-transparent"></div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 py-10 font-geova">
-      <div className="max-w-xl mx-auto px-4">
-        <Link
-          to="/orders"
-          className="mb-6 inline-flex items-center text-sm text-gray-500 hover:text-black gap-1"
-        >
-          <ChevronLeft size={16} /> Kembali ke Pesanan Saya
-        </Link>
-
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 sm:p-8 flex flex-col gap-6">
-          <div className="text-center border-b pb-5">
-            <div className="w-12 h-12 bg-pink-50 text-chester-pink rounded-full flex items-center justify-center mx-auto mb-3">
-              <CreditCard size={24} />
-            </div>
-            <h2 className="text-xl font-bold text-gray-900">
-              Instruksi Pembayaran
-            </h2>
-            <p className="text-xs text-gray-400 mt-1">
-              Selesaikan transfer manual Anda di bawah ini
+    const waUrl = `https://wa.me/${formattedPhone}?text=${encodedText}`;  window.open(waUrl, "_blank"); navigate("/orders"); };  if (isLoading) { return ( <div className="min-h-screen flex items-center justify-center bg-gray-50"> <div className="animate-spin rounded-full h-8 w-8 border-4 border-chester-pink border-t-transparent"></div> </div> ); }  return ( <div className="min-h-screen bg-gray-50 py-10 font-geova"> <div className="max-w-xl mx-auto px-4"> <Link to="/orders" className="mb-6 inline-flex items-center text-sm text-gray-500 hover:text-black gap-1" > <ChevronLeft size={16} /> Kembali ke Pesanan Saya </Link>  <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 sm:p-8 flex flex-col gap-6"> <div className="text-center border-b pb-5"> <div className="w-12 h-12 bg-pink-50 text-chester-pink rounded-full flex items-center justify-center mx-auto mb-3"> <CreditCard size={24} /> </div> <h2 className="text-xl font-bold text-gray-900"> Instruksi Pembayaran </h2> <p className="text-xs text-gray-400 mt-1"> {orderData?.invoice_number ? `Invoice: ${orderData.invoice_number}`
+                : "Selesaikan transfer manual Anda di bawah ini"}
             </p>
           </div>
 
@@ -224,23 +159,16 @@ export default function PaymentConfirmation() {
             </div>
           </div>
 
-          {/* Rincian Nominal */}
-          <div className="flex justify-between items-center border-y py-4">
-            <div>
-              <p className="text-xs font-bold text-gray-400 uppercase">
-                Jumlah yang Harus Ditransfer
-              </p>
-              <p className="text-xs text-red-500 mt-0.5">
-                *Mohon transfer tepat hingga digit terakhir
-              </p>
-            </div>
-            <span className="text-lg font-black text-chester-pink">
-              {new Intl.NumberFormat("id-ID", {
-                style: "currency",
-                currency: "IDR",
-                minimumFractionDigits: 0,
-              }).format(orderData?.total_amount || 0)}
-            </span>
+          {/* Rincian Biaya & Total Transfer */}
+          <div className="bg-gray-50/70 p-4 sm:p-5 rounded-xl border border-gray-100">
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">
+              Rincian Tagihan
+            </p>
+            <OrderPriceSummary
+              order={orderData}
+              totalLabel="Jumlah yang Harus Ditransfer"
+              totalSubtext="*Mohon transfer tepat hingga digit terakhir"
+            />
           </div>
 
           {/* Edukasi Alur Kerja */}
@@ -250,8 +178,11 @@ export default function PaymentConfirmation() {
             </p>
             Silakan lakukan transfer ke rekening di atas. Setelah selesai, klik
             tombol hijau di bawah untuk terhubung ke WhatsApp Admin. Anda hanya
-            perlu **mengirimkan teks pesan dan melampirkan foto bukti transfer
-            Anda** langsung di dalam obrolan WhatsApp.
+            perlu{" "}
+            <strong className="text-gray-700">
+              mengirimkan teks pesan dan melampirkan foto bukti transfer Anda
+            </strong>{" "}
+            langsung di dalam obrolan WhatsApp.
           </div>
 
           {/* Tombol Eksekusi Menuju WA */}

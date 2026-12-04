@@ -16,7 +16,9 @@ import {
   Star,
   CreditCard,
 } from "lucide-react";
-import axios from "axios";
+import api from "../api";
+import { formatRupiah } from "../utils/orderPricing";
+import OrderPriceSummary from "../components/OrderPriceSummary";
 
 export default function Orders() {
   const navigate = useNavigate();
@@ -32,13 +34,12 @@ export default function Orders() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // ---> TAMBAHAN 1: Menambahkan variant_name ke dalam state modal ulasan
   const [reviewModal, setReviewModal] = useState({
     show: false,
     order_id: null,
     product_id: null,
     product_name: "",
-    variant_name: "", // Wadah baru untuk menyimpan nama variasi
+    variant_name: "",
   });
 
   const [reviewForm, setReviewForm] = useState({ rating: 5, comment: "" });
@@ -50,7 +51,7 @@ export default function Orders() {
     type: "success",
   });
 
-  const BASE_URL = import.meta.env.VITE_API_URL.replace("/api", "");
+  const BASE_URL = (import.meta.env.VITE_API_URL || "").replace("/api", "");
 
   useEffect(() => {
     const storedUser = JSON.parse(
@@ -78,14 +79,12 @@ export default function Orders() {
   const fetchOrderHistory = async (userId) => {
     setLoading(true);
     try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_API_URL}/customers/${userId}`,
-      );
+      const response = await api.get(`/customers/${userId}`);
       if (response.data.success && response.data.data.order_history) {
         setOrders(response.data.data.order_history);
       }
     } catch (error) {
-      console.error("Gagal mengambil riwayat pesanan");
+      console.error("Gagal mengambil riwayat pesanan:", error);
     } finally {
       setLoading(false);
     }
@@ -95,9 +94,7 @@ export default function Orders() {
     setLoadingDetail(true);
     setSelectedOrder(null);
     try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_API_URL}/orders/${orderId}`,
-      );
+      const response = await api.get(`/orders/${orderId}`);
       if (response.data.success) {
         setSelectedOrder(response.data.data);
       }
@@ -112,14 +109,6 @@ export default function Orders() {
     localStorage.clear();
     sessionStorage.clear();
     navigate("/login");
-  };
-
-  const formatRupiah = (number) => {
-    return new Intl.NumberFormat("id-ID", {
-      style: "currency",
-      currency: "IDR",
-      minimumFractionDigits: 0,
-    }).format(number);
   };
 
   const translateStatus = (status) => {
@@ -142,7 +131,6 @@ export default function Orders() {
   const filteredOrders =
     activeTab === "all" ? orders : orders.filter((o) => o.status === activeTab);
 
-  // ---> TAMBAHAN 2: Menambahkan console.log dan variant_name ke payload API
   const submitReview = async (e) => {
     e.preventDefault();
     setIsSubmittingReview(true);
@@ -153,25 +141,18 @@ export default function Orders() {
         user_id: userData.id,
         rating: reviewForm.rating,
         comment: reviewForm.comment,
-        variant_name: reviewModal.variant_name, // Mengirim variasi ke backend
+        variant_name: reviewModal.variant_name,
       };
 
-      // Tampilkan di console untuk memastikan data tidak kosong!
-      console.log("MENGIRIM ULASAN DARI ORDERS.JSX:", payload);
-
-      const response = await axios.post(
-        `${import.meta.env.VITE_API_URL}/reviews`,
-        payload,
-      );
+      const response = await api.post(`/reviews`, payload);
       showAlert(response.data.message, "success");
 
-      // Tutup modal review dan reset form
       setReviewModal({
         show: false,
         order_id: null,
         product_id: null,
         product_name: "",
-        variant_name: "", // Reset juga variasinya
+        variant_name: "",
       });
       setReviewForm({ rating: 5, comment: "" });
     } catch (error) {
@@ -231,7 +212,6 @@ export default function Orders() {
                 Bagaimana kepuasan Anda terhadap produk{" "}
                 <strong className="text-gray-900">
                   {reviewModal.product_name}
-                  {/* Menampilkan juga variasi di pop up ulasan agar user tahu */}
                   {reviewModal.variant_name !== "Tanpa Variasi"
                     ? ` (${reviewModal.variant_name})`
                     : ""}
@@ -239,7 +219,6 @@ export default function Orders() {
                 ?
               </p>
 
-              {/* Star Rating Interactive */}
               <div className="flex justify-center gap-2 mb-6">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
@@ -373,7 +352,6 @@ export default function Orders() {
 
                     {selectedOrder.status === "completed" && (
                       <button
-                        // ---> TAMBAHAN 3: Menangkap nama variasi saat tombol di klik
                         onClick={() =>
                           setReviewModal({
                             show: true,
@@ -383,7 +361,7 @@ export default function Orders() {
                             variant_name:
                               item.variant_key ||
                               item.variant_name ||
-                              "Tanpa Variasi", // Menyimpan variasi ke state
+                              "Tanpa Variasi",
                           })
                         }
                         className="bg-amber-100 text-amber-700 hover:bg-amber-200 border border-amber-200 px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1 transition"
@@ -396,19 +374,18 @@ export default function Orders() {
               </div>
             </div>
 
-            <div className="p-5 border-t bg-white flex justify-between items-center rounded-b-2xl">
-              <span className="font-semibold text-gray-500">
-                Total Pembayaran:
-              </span>
-              <span className="text-xl font-black text-gray-900">
-                {formatRupiah(selectedOrder.total_amount)}
-              </span>
+            {/* Rincian Biaya Lengkap di Footer Modal */}
+            <div className="p-5 border-t bg-white rounded-b-2xl">
+              <OrderPriceSummary
+                order={selectedOrder}
+                totalLabel="Total Pembayaran"
+              />
             </div>
           </div>
         </div>
       )}
 
-      {/* SISA SCRIPT (Sidebar dan Daftar Pesanan) SAMA PERSIS */}
+      {/* SIDEBAR & DAFTAR PESANAN */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
           <div className="md:col-span-3">
@@ -424,7 +401,7 @@ export default function Orders() {
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-xl font-bold uppercase">
-                      {userData.fullname.charAt(0)}
+                      {userData.fullname?.charAt(0) || "U"}
                     </div>
                   )}
                 </div>

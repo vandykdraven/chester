@@ -9,17 +9,24 @@ const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const multer = require("multer");
-const sharp = require("sharp");
 const path = require("path");
 const fs = require("fs");
+const { calculateOrderSummary } = require("./utils/orderPricing");
+const { processAndSaveImage } = require("./utils/imageProcessor");
 require("dotenv").config();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Mengizinkan browser mengakses folder 'uploads' secara langsung untuk pratinjau gambar
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Mengizinkan browser mengakses folder 'uploads' + cache 30 hari agar gambar tidak diunduh ulang tiap kunjungan
+app.use(
+  "/uploads",
+  express.static(path.join(__dirname, "uploads"), {
+    maxAge: "30d",
+    immutable: true,
+  }),
+);
 
 
 app.get("/sitemap.xml", (req, res) => {
@@ -121,8 +128,6 @@ app.post("/api/products", upload.array("productImages", 50), async (req, res) =>
       // ================================================================
       // LOGIKA GAMBAR DINAMIS + SHARP WEBP CONVERSION
       // ================================================================
-      const uploadsDir = path.resolve(__dirname, "uploads/products");
-      if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
       const imgCfg = imagesConfig || [];
       let pcUploadIndex = 0;
@@ -135,21 +140,23 @@ app.post("/api/products", upload.array("productImages", 50), async (req, res) =>
 
         if (slotConfig.type === "pc" && req.files && req.files[pcUploadIndex]) {
           const file = req.files[pcUploadIndex];
-          const webpFilename = `prod-${productId}-${Date.now()}-${Math.round(Math.random() * 1000)}.webp`;
-          const outputPath = path.join(uploadsDir, webpFilename);
 
-          // 1. Eksekusi sharp dan tangkap informasi hasilnya (termasuk ukuran file webp baru)
-          const sharpInfo = await sharp(file.buffer).webp({ quality: 80 }).toFile(outputPath);
+          const saved = await processAndSaveImage(file.buffer, {
+            subFolder: "products",
+            prefix: `prod-${productId}`,
+            maxWidth: 1000,
+            maxHeight: 1000,
+            quality: 78,
+          });
 
-          const dbPath = `/uploads/products/${webpFilename}`;
-          
-          // 2. Simpan relasi gambar ke tabel produk
-          await connection.query("INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, ?)", [productId, dbPath, isPrimary]);
+          await connection.query(
+            "INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, ?)",
+            [productId, saved.dbPath, isPrimary],
+          );
 
-          // 3. TAMBAHAN BARU: Daftarkan file WebP ini ke dalam tabel galeri agar muncul di GalleryList.jsx
           await connection.query(
             "INSERT INTO gallery_media (filename, file_path, file_size) VALUES (?, ?, ?)",
-            [webpFilename, dbPath, sharpInfo.size]
+            [saved.filename, saved.dbPath, saved.size],
           );
           
           pcUploadIndex++;
@@ -434,8 +441,6 @@ app.put("/api/products/:id", upload.array("productImages", 50), async (req, res)
     await connection.query("DELETE FROM product_images WHERE product_id = ?", [productId]);
     
     // Pastikan folder target tersedia
-    const uploadsDir = path.resolve(__dirname, "uploads/products");
-    if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
     const imgCfg = imagesConfig || [];
     let pcUploadIndex = 0;
@@ -447,22 +452,24 @@ app.put("/api/products/:id", upload.array("productImages", 50), async (req, res)
       const isPrimary = (i === 0) ? 1 : 0; // Gambar pertama otomatis menjadi primary
 
       if (slotConfig.type === "pc" && req.files && req.files[pcUploadIndex]) {
-        const file = req.files[pcUploadIndex];
-        const webpFilename = `prod-${productId}-${Date.now()}-${Math.round(Math.random() * 1000)}.webp`;
-        const outputPath = path.join(uploadsDir, webpFilename);
+          const file = req.files[pcUploadIndex];
 
-        // 1. Eksekusi sharp dan tangkap informasi hasilnya (termasuk ukuran file webp baru)
-          const sharpInfo = await sharp(file.buffer).webp({ quality: 80 }).toFile(outputPath);
+          const saved = await processAndSaveImage(file.buffer, {
+            subFolder: "products",
+            prefix: `prod-${productId}`,
+            maxWidth: 1000,
+            maxHeight: 1000,
+            quality: 78,
+          });
 
-          const dbPath = `/uploads/products/${webpFilename}`;
-          
-          // 2. Simpan relasi gambar ke tabel produk
-          await connection.query("INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, ?)", [productId, dbPath, isPrimary]);
+          await connection.query(
+            "INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, ?)",
+            [productId, saved.dbPath, isPrimary],
+          );
 
-          // 3. TAMBAHAN BARU: Daftarkan file WebP ini ke dalam tabel galeri agar muncul di GalleryList.jsx
           await connection.query(
             "INSERT INTO gallery_media (filename, file_path, file_size) VALUES (?, ?, ?)",
-            [webpFilename, dbPath, sharpInfo.size]
+            [saved.filename, saved.dbPath, saved.size],
           );
         
         pcUploadIndex++;
@@ -531,50 +538,37 @@ app.get("/api/products/:id/reviews", async (req, res) => {
 
 app.post(
   "/api/gallery/upload",
-  upload.single("galleryFile"), // Multer menangkap file dan menaruhnya di RAM
+  upload.single("galleryFile"),
   async (req, res) => {
     try {
-      // 1. Validasi keberadaan file
       if (!req.file) {
         return res
           .status(400)
           .json({ success: false, message: "Tidak ada file yang diunggah." });
       }
 
-      // 2. Tentukan folder penyimpanan tujuan di backend
-      const uploadsDir = path.resolve(__dirname, "uploads/products");
-      if (!fs.existsSync(uploadsDir)) {
-        fs.mkdirSync(uploadsDir, { recursive: true });
-      }
+      // Batasi lebar maks 1600px (cukup tajam untuk banner hero, tapi tetap ringan)
+      const saved = await processAndSaveImage(req.file.buffer, {
+        subFolder: "products",
+        prefix: "gallery",
+        maxWidth: 1600,
+        maxHeight: 1600,
+        quality: 78,
+      });
 
-      // 3. Buat nama file unik dengan ekstensi .webp
-      const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1000);
-      const webpFilename = `gallery-${uniqueSuffix}.webp`;
-      const outputPath = path.join(uploadsDir, webpFilename);
-
-      // 4. Proses gambar dengan sharp (Konversi ke WebP & Kompresi 80%)
-      const sharpInfo = await sharp(req.file.buffer)
-        .webp({ quality: 80 })
-        .toFile(outputPath);
-
-      // 5. Siapkan path yang akan disimpan ke database
-      const dbPath = `/uploads/products/${webpFilename}`;
-
-      // 6. Simpan informasi gambar baru ke tabel gallery_media
       const [result] = await db.query(
         "INSERT INTO gallery_media (filename, file_path, file_size) VALUES (?, ?, ?)",
-        [webpFilename, dbPath, sharpInfo.size],
+        [saved.filename, saved.dbPath, saved.size],
       );
 
-      // 7. Berikan respons sukses kembali ke Frontend
       return res.status(201).json({
         success: true,
         message: "Gambar berhasil dikompresi ke WebP dan ditambahkan!",
         data: {
           id: result.insertId,
-          filename: webpFilename,
-          file_path: dbPath,
-          file_size: sharpInfo.size,
+          filename: saved.filename,
+          file_path: saved.dbPath,
+          file_size: saved.size,
         },
       });
     } catch (error) {
@@ -1200,100 +1194,196 @@ app.put("/api/orders/:id/status", async (req, res) => {
 // =======================================================================
 app.post("/api/orders", async (req, res) => {
   const connection = await db.getConnection();
+  let transactionStarted = false;
+
   try {
     const {
       user_id,
       address,
       shipping_option,
+      voucher_id,
       cart_items,
-      subtotal,
       shipping_cost,
-      discount_amount,
-      grand_total,
     } = req.body;
 
-    // Ambil data user (email) dari database, karena diperlukan oleh Notifier
-    const [userRows] = await connection.query("SELECT email FROM users WHERE id = ?", [user_id]);
-    const userEmail = userRows.length > 0 ? userRows[0].email : "email_tidak_diketahui@domain.com";
+    // 1. Validasi dasar payload sebelum menyentuh database
+    if (!user_id || !address || !shipping_option || !Array.isArray(cart_items) || cart_items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Data pesanan tidak lengkap atau keranjang belanja kosong.",
+      });
+    }
+
+    // 2. Ambil data user (email) untuk Notifier
+    const [userRows] = await connection.query(
+      "SELECT email FROM users WHERE id = ?",
+      [user_id],
+    );
+    const userEmail =
+      userRows.length > 0
+        ? userRows[0].email
+        : "email_tidak_diketahui@domain.com";
+
+    // 3. Ambil tarif PPn langsung dari database settings (bukan percaya angka dari browser)
+    const [taxRows] = await connection.query(
+      "SELECT setting_value FROM settings WHERE setting_key = 'tax_ppn' LIMIT 1",
+    );
+    const dbTaxRate = taxRows.length > 0 ? Number(taxRows[0].setting_value) : 0;
+
+    // 4. Validasi voucher langsung ke database jika pembeli memilih voucher
+    let validVoucher = null;
+    if (voucher_id) {
+      const [voucherRows] = await connection.query(
+        `SELECT id, discount_type, discount_value, max_discount, min_purchase
+         FROM vouchers
+         WHERE id = ?
+           AND is_active = 1
+           AND (start_date IS NULL OR start_date <= NOW())
+           AND (end_date IS NULL OR end_date >= CURDATE())
+         LIMIT 1`,
+        [voucher_id],
+      );
+      if (voucherRows.length > 0) {
+        validVoucher = voucherRows[0];
+      }
+    }
+
+    // 5. Hitung ulang Subtotal, Diskon, PPn, dan Grand Total di sisi server
+    const calculated = calculateOrderSummary({
+      cartItems: cart_items,
+      voucher: validVoucher,
+      shippingCost: shipping_cost,
+      taxRate: dbTaxRate,
+    });
+
+    // Jika voucher tidak memenuhi minimal belanja, jangan catat voucher_id
+    const appliedVoucherId =
+      validVoucher && calculated.discountAmount > 0 ? validVoucher.id : null;
 
     const date = new Date();
-    const invoiceNumber = `INV-${date.getFullYear()}${(date.getMonth() + 1).toString().padStart(2, "0")}${date.getDate().toString().padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const invoiceNumber = `INV-${date.getFullYear()}${(date.getMonth() + 1)
+      .toString()
+      .padStart(2, "0")}${date.getDate().toString().padStart(2, "0")}-${Math.floor(
+      1000 + Math.random() * 9000,
+    )}`;
 
     await connection.beginTransaction();
+    transactionStarted = true;
 
     const [orderResult] = await connection.query(
       `INSERT INTO orders (
         invoice_number, user_id, biteship_order_id, airway_bill, waybill_url,
-        recipient_name, phone, full_address, city_id, city_name, province_name, postal_code,
+        recipient_name, phone, full_address, city_id, city_name, province_name, subdistrict_name, postal_code,
         province_id, subdistrict_id,
-        courier_name, courier_service, shipping_cost, 
-        subtotal_products, total_amount, discount_amount, status
-      ) VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, '0', '0', ?, ?, ?, ?, ?, ?, 'pending')`,
+        courier_name, courier_service, shipping_cost,
+        voucher_id, subtotal_products, discount_amount, tax_rate, tax_amount, total_amount, status
+      ) VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, '0', '0', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         invoiceNumber,
         user_id,
         address.recipient_name,
         address.phone,
         address.full_address,
-        address.city_id,
-        address.city_name,
-        address.province_name,
-        address.postal_code,
-        shipping_option.courierName, 
+        address.city_id || null,
+        address.city_name || address.city || null,
+        address.province_name || address.province || null,
+        address.subdistrict_name || address.district || null,
+        address.postal_code || null,
+        shipping_option.courierName,
         shipping_option.serviceName,
-        shipping_cost,
-        subtotal,
-        grand_total,
-        discount_amount,
-      ]
+        calculated.shippingCost,
+        appliedVoucherId,
+        calculated.subtotal,
+        calculated.discountAmount,
+        calculated.taxRate,
+        calculated.taxAmount,
+        calculated.grandTotal,
+      ],
     );
 
     const orderId = orderResult.insertId;
 
     for (const item of cart_items) {
       await connection.query(
-        `INSERT INTO order_items (order_id, product_id, product_name, variant_key, price, quantity, weight) 
+        `INSERT INTO order_items (order_id, product_id, product_name, variant_key, price, quantity, weight)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [orderId, item.product_id, item.name, item.variant, item.price, item.qty, item.weight || 200]
+        [
+          orderId,
+          item.product_id,
+          item.name,
+          item.variant,
+          item.price,
+          item.qty,
+          item.weight || 200,
+        ],
       );
 
       const quantityToDeduct = parseInt(item.qty, 10);
       if (!item.variant || item.variant === "Standar") {
-        await connection.query(`UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?`, [quantityToDeduct, item.product_id]);
+        await connection.query(
+          `UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?`,
+          [quantityToDeduct, item.product_id],
+        );
       } else {
-        await connection.query(`UPDATE product_variants SET stock = GREATEST(stock - ?, 0) WHERE product_id = ? AND variant_key = ?`, [quantityToDeduct, item.product_id, item.variant]);
-        await connection.query(`UPDATE products p SET p.stock = (SELECT COALESCE(SUM(v.stock), 0) FROM product_variants v WHERE v.product_id = p.id) WHERE p.id = ?`, [item.product_id]);
+        await connection.query(
+          `UPDATE product_variants SET stock = GREATEST(stock - ?, 0) WHERE product_id = ? AND variant_key = ?`,
+          [quantityToDeduct, item.product_id, item.variant],
+        );
+        await connection.query(
+          `UPDATE products p SET p.stock = (SELECT COALESCE(SUM(v.stock), 0) FROM product_variants v WHERE v.product_id = p.id) WHERE p.id = ?`,
+          [item.product_id],
+        );
       }
     }
 
     await connection.query("DELETE FROM carts WHERE user_id = ?", [user_id]);
-    await connection.commit(); 
+    await connection.commit();
 
     // Notifikasi Dashboard Admin
     await createAdminNotification(
       "new_order",
       orderId,
-      `Ada pesanan baru masuk! (Invoice: ${invoiceNumber})`
+      `Ada pesanan baru masuk! (Invoice: ${invoiceNumber})`,
     );
 
-    // ---> PERBAIKAN UTAMA: PANGGIL NOTIFIER UNTUK MENGIRIM WA & EMAIL <---
-    // Kita jalankan di background (.catch) agar tidak membuat pelanggan menunggu loading checkout terlalu lama
-    const orderData = { id: orderId, invoice_number: invoiceNumber, total_amount: grand_total };
-    const customerData = { fullname: address.recipient_name, phone: address.phone, email: userEmail };
-    
-    Notifier.sendNewOrderNotification(db, orderData, customerData, cart_items)
-      .catch(err => console.error("Gagal mengirim WA/Email dari background:", err));
+    // Kirim WA & Email di background dengan angka hasil perhitungan server (sudah termasuk PPn)
+    const orderData = {
+      id: orderId,
+      invoice_number: invoiceNumber,
+      subtotal_products: calculated.subtotal,
+      discount_amount: calculated.discountAmount,
+      tax_rate: calculated.taxRate,
+      tax_amount: calculated.taxAmount,
+      shipping_cost: calculated.shippingCost,
+      total_amount: calculated.grandTotal,
+    };
+    const customerData = {
+      fullname: address.recipient_name,
+      phone: address.phone,
+      email: userEmail,
+    };
+
+    Notifier.sendNewOrderNotification(db, orderData, customerData, cart_items).catch(
+      (err) => console.error("Gagal mengirim WA/Email dari background:", err),
+    );
 
     return res.status(201).json({
       success: true,
       orderId: orderId,
-      message: "Pesanan berhasil dibuat, menunggu pembayaran pelanggan."
+      invoiceNumber: invoiceNumber,
+      taxRate: calculated.taxRate,
+      taxAmount: calculated.taxAmount,
+      grandTotal: calculated.grandTotal,
+      message: "Pesanan berhasil dibuat, menunggu pembayaran pelanggan.",
     });
-
   } catch (error) {
-    await connection.rollback();
+    if (transactionStarted) {
+      await connection.rollback();
+    }
     console.error("Error Checkout API:", error);
-    return res.status(500).json({ success: false, message: "Terjadi kesalahan internal server." });
+    return res
+      .status(500)
+      .json({ success: false, message: "Terjadi kesalahan internal server." });
   } finally {
     connection.release();
   }
@@ -2072,7 +2162,19 @@ app.post("/api/vouchers/claim", async (req, res) => {
 app.put("/api/users/:id", upload.single("avatar"), async (req, res) => {
   try {
     const { fullname, phone } = req.body;
-    let avatarUrl = req.file ? `/uploads/profiles/${req.file.filename}` : null;
+    let avatarUrl = null;
+
+    if (req.file) {
+      const saved = await processAndSaveImage(req.file.buffer, {
+        subFolder: "profiles",
+        prefix: `avatar-${req.params.id}`,
+        maxWidth: 400,
+        maxHeight: 400,
+        quality: 80,
+      });
+      avatarUrl = saved.dbPath;
+    }
+
     let query = "UPDATE users SET fullname = ?, phone = ?";
     let values = [fullname, phone || null];
     if (avatarUrl) {
@@ -2081,6 +2183,7 @@ app.put("/api/users/:id", upload.single("avatar"), async (req, res) => {
     }
     query += " WHERE id = ?";
     values.push(req.params.id);
+
     await db.query(query, values);
     return res.status(200).json({
       success: true,
@@ -2088,6 +2191,7 @@ app.put("/api/users/:id", upload.single("avatar"), async (req, res) => {
       avatar: avatarUrl,
     });
   } catch (error) {
+    console.error("Gagal update profil:", error);
     return res
       .status(500)
       .json({ success: false, message: "Gagal memperbarui data profil." });

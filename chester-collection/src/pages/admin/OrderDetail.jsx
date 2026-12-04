@@ -16,6 +16,8 @@ import {
 
 // KOREKSI 1: Gunakan Master API untuk otorisasi Token otomatis
 import api from "../../api";
+import { formatRupiah } from "../../utils/orderPricing";
+import OrderPriceSummary from "../../components/OrderPriceSummary";
 
 export default function OrderDetail() {
   const { id } = useParams();
@@ -120,14 +122,6 @@ export default function OrderDetail() {
     } finally {
       setIsBooking(false);
     }
-  };
-
-  const formatRupiah = (number) => {
-    return new Intl.NumberFormat("id-ID", {
-      style: "currency",
-      currency: "IDR",
-      maximumFractionDigits: 0,
-    }).format(number);
   };
 
   const formatDate = (dateString) => {
@@ -288,28 +282,8 @@ export default function OrderDetail() {
             </div>
 
             {/* Rincian Biaya */}
-            <div className="mt-6 pt-6 border-t border-gray-100 flex flex-col gap-3">
-              <div className="flex justify-between text-sm text-gray-600">
-                <span>Subtotal Produk</span>
-                <span className="font-semibold">
-                  {formatRupiah(order.subtotal_products)}
-                </span>
-              </div>
-              <div className="flex justify-between text-sm text-gray-600">
-                <span>
-                  Ongkos Kirim ({order.courier_name.toUpperCase()} -{" "}
-                  {order.courier_service})
-                </span>
-                <span className="font-semibold">
-                  {formatRupiah(order.shipping_cost)}
-                </span>
-              </div>
-              <div className="flex justify-between text-lg font-bold text-gray-800 mt-2 pt-4 border-t border-dashed">
-                <span>Total Belanja</span>
-                <span className="text-chester-pink">
-                  {formatRupiah(order.total_amount)}
-                </span>
-              </div>
+            <div className="mt-6 pt-6 border-t border-gray-100">
+              <OrderPriceSummary order={order} totalLabel="Total Belanja" />
             </div>
           </div>
         </div>

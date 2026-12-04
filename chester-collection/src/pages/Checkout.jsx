@@ -8,16 +8,8 @@ import {
   ShoppingBag,
 } from "lucide-react";
 
-// KOREKSI 1: Menggunakan Master API yang sudah ada Interceptor-nya
 import api from "../api";
-
-const formatRupiah = (angka) => {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    minimumFractionDigits: 0,
-  }).format(angka);
-};
+import { formatRupiah, calculateOrderSummary } from "../utils/orderPricing";
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -31,9 +23,9 @@ export default function Checkout() {
   const [shippingOptions, setShippingOptions] = useState([]);
   const [selectedShipping, setSelectedShipping] = useState(null);
 
-  // STATE BARU: Menampung rekening dari database
   const [bankAccounts, setBankAccounts] = useState([]);
   const [selectedPayment, setSelectedPayment] = useState("");
+  const [taxPpn, setTaxPpn] = useState(0);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -56,7 +48,6 @@ export default function Checkout() {
   const initCheckoutData = async () => {
     setIsLoading(true);
     try {
-      // KOREKSI 2: Menggunakan api.get agar token JWT otomatis terkirim
       const cartRes = await api.get(`/carts/${customerUser.id}`);
       const addrRes = await api.get(`/users/${customerUser.id}/addresses`);
 
@@ -104,7 +95,9 @@ export default function Checkout() {
           console.error("Meta Pixel Error (InitiateCheckout):", fbqError);
         }
 
-        const voucherRes = await api.get(`/vouchers/storefront/${customerUser.id}`);
+        const voucherRes = await api.get(
+          `/vouchers/storefront/${customerUser.id}`,
+        );
         if (voucherRes.data.success) {
           setMyVouchers(voucherRes.data.data.my_vouchers);
         }
@@ -121,18 +114,26 @@ export default function Checkout() {
     }
   };
 
-  // FETCH PEMBAYARAN
+  // FETCH PENGATURAN TOKO (REKENING PEMBAYARAN & PAJAK PPN)
   useEffect(() => {
-    fetchPaymentMethods();
+    fetchStoreSettings();
   }, []);
 
-  const fetchPaymentMethods = async () => {
+  const fetchStoreSettings = async () => {
     try {
       const response = await api.get(`/settings`);
       if (response.data.success) {
-        // KOREKSI 3: Menyesuaikan dengan format terbaru backend settings
-        const paymentStringData = response.data.data.payment_accounts;
+        let apiData = response.data.data;
 
+        // Antisipasi jika format backend berbentuk array key-value
+        if (Array.isArray(apiData)) {
+          const mapped = {};
+          apiData.forEach((i) => (mapped[i.setting_key] = i.setting_value));
+          apiData = mapped;
+        }
+
+        // 1. Parse rekening pembayaran
+        const paymentStringData = apiData.payment_accounts;
         if (paymentStringData) {
           try {
             const parsedAccounts = JSON.parse(paymentStringData);
@@ -145,9 +146,13 @@ export default function Checkout() {
             console.error("Gagal membaca struktur data bank:", parseError);
           }
         }
+
+        // 2. Parse persentase PPn (kosong atau <= 0 otomatis menjadi 0)
+        const parsedTax = Number(apiData.tax_ppn);
+        setTaxPpn(Number.isFinite(parsedTax) && parsedTax > 0 ? parsedTax : 0);
       }
     } catch (error) {
-      console.error("Gagal memuat metode pembayaran:", error);
+      console.error("Gagal memuat pengaturan toko:", error);
     }
   };
 
@@ -236,6 +241,21 @@ export default function Checkout() {
     }
   };
 
+  // KALKULASI TERPUSAT (Subtotal, Diskon, PPn setelah diskon, Ongkir, Grand Total)
+  const {
+    subtotal: cartTotal,
+    discountAmount,
+    taxRate,
+    taxAmount,
+    shippingCost,
+    grandTotal,
+  } = calculateOrderSummary({
+    cartItems,
+    selectedVoucher,
+    shippingCost: selectedShipping ? selectedShipping.cost : 0,
+    taxRate: taxPpn,
+  });
+
   const handlePlaceOrder = async () => {
     if (!selectedAddress) return alert("Silakan pilih alamat pengiriman!");
     if (!selectedShipping) return alert("Opsi pengiriman belum tersedia!");
@@ -251,6 +271,7 @@ export default function Checkout() {
         courierName: selectedShipping.fullService.split(" ")[0],
         serviceName: selectedShipping.serviceName,
       },
+      voucher_id: selectedVoucher ? selectedVoucher.id : null,
       cart_items: cartItems.map((item) => ({
         product_id: item.product_id,
         name: item.name,
@@ -262,6 +283,8 @@ export default function Checkout() {
       subtotal: cartTotal,
       shipping_cost: shippingCost,
       discount_amount: discountAmount,
+      tax_rate: taxRate,
+      tax_amount: taxAmount,
       grand_total: grandTotal,
     };
 
@@ -269,7 +292,6 @@ export default function Checkout() {
       const response = await api.post(`/orders`, orderPayload);
 
       if (response.data.success) {
-        // RESET KERANJANG BELANJA
         window.dispatchEvent(new Event("cartUpdated"));
 
         localStorage.setItem(
@@ -277,7 +299,6 @@ export default function Checkout() {
           selectedPayment,
         );
 
-        // PINDAH HALAMAN
         navigate(`/payment-confirmation/${response.data.orderId}`);
       }
     } catch (error) {
@@ -286,32 +307,6 @@ export default function Checkout() {
       setIsSubmitting(false);
     }
   };
-
-  const cartTotal = cartItems.reduce(
-    (total, item) => total + item.price * item.qty,
-    0,
-  );
-
-  const shippingCost = selectedShipping ? selectedShipping.cost : 0;
-
-  let discountAmount = 0;
-  if (selectedVoucher) {
-    if (cartTotal >= Number(selectedVoucher.min_purchase || 0)) {
-      if (selectedVoucher.discount_type === "percent") {
-        let calcDiscount =
-          (cartTotal * Number(selectedVoucher.discount_value)) / 100;
-        const maxDiscount = Number(selectedVoucher.max_discount || 0);
-        if (maxDiscount > 0 && calcDiscount > maxDiscount) {
-          calcDiscount = maxDiscount;
-        }
-        discountAmount = calcDiscount;
-      } else {
-        discountAmount = Number(selectedVoucher.discount_value);
-      }
-    }
-  }
-
-  const grandTotal = Math.max(cartTotal + shippingCost - discountAmount, 0);
 
   if (isLoading) {
     return (
@@ -612,6 +607,14 @@ export default function Checkout() {
                         ? "Minimal belanja belum tercapai"
                         : `-${formatRupiah(discountAmount)}`}
                     </span>
+                  </div>
+                )}
+
+                {/* BARIS PPN: Hanya tampil jika admin mengisi PPn > 0 */}
+                {taxRate > 0 && (
+                  <div className="flex justify-between text-gray-500 font-medium">
+                    <span>PPn ({taxRate}%)</span>
+                    <span>{formatRupiah(taxAmount)}</span>
                   </div>
                 )}
 
